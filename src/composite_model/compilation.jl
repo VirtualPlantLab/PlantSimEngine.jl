@@ -1098,6 +1098,20 @@ function _plans_by_application(applications, plans)
     return NamedTuple{application_ids}(grouped)
 end
 
+# Build each recipe from its own plans before freezing the two scenario indexes.
+function _application_input_indexes(application_ids, input_plans)
+    groups = Tuple[]
+    recipes = CompiledApplicationInputRecipe[]
+    for id in application_ids
+        group = Tuple(plan for plan in input_plans if plan.application_id == id)
+        push!(groups, group)
+        push!(recipes, _compiled_application_input_recipe(group))
+    end
+    plans_by_application = NamedTuple{application_ids}(Tuple(groups))
+    recipes_by_application = CompiledMetadataTable(NamedTuple{application_ids}(Tuple(recipes)))
+    return plans_by_application, recipes_by_application
+end
+
 function _applications_by_id(applications)
     application_ids = Tuple(application.id for application in applications)
     return CompiledMetadataTable(NamedTuple{application_ids}(Tuple(applications)))
@@ -1681,7 +1695,8 @@ function _compiled_scenario_plan(
         application_order,
         manual_application_ids,
     )
-    input_plans_by_application = _plans_by_application(applications, input_plans)
+    input_plans_by_application, input_recipes_by_application =
+        _application_input_indexes(application_ids, input_plans)
     return CompiledScenarioPlan(
         CompiledScenarioAuthoring(preparation),
         application_plans,
@@ -1689,7 +1704,7 @@ function _compiled_scenario_plan(
         _application_target_candidate_index(model, application_plans),
         Tuple(input_plans),
         input_plans_by_application,
-        _compiled_application_input_recipes(input_plans_by_application),
+        input_recipes_by_application,
         Tuple(call_plans),
         CompiledMetadataTable(_plans_by_application(applications, call_plans)),
         distributed_output_plans,
