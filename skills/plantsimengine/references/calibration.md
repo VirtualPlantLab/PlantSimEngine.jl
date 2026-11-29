@@ -15,7 +15,8 @@ engine cannot run, report the blocker and which steps were completed.
 
 ## Map processes to observations
 
-- Define the prediction of interest and its scale, time horizon and domain of
+- Confirm the priority prediction with the user when it is unclear, for example
+  harvest yield or carbon flux. Record its scale, time horizon and domain of
   use. Specify what information will be available when making those predictions.
   Distinguish future years at a known site, transfer to new sites, transfer to
   new genotypes, and predictions conditional on measured inputs.
@@ -26,8 +27,10 @@ engine cannot run, report the blocker and which steps were completed.
   tools where helpful. Identify observable outputs and how they are computed
   from simulation outputs. A parameter's name or presence in a configuration
   file is insufficient evidence that the scenario uses it.
-- Build a compact map from process to parameter, observable, data support and
-  likely confounders. Separate direct measurements, derived proxies and
+- Start with a one-page map of the priority output and a few measured
+  components. For each branch, record the expected direction and timing,
+  a relevant feedback or confounder, the observable, and which link forcing
+  masks. Expand only the branches needed to resolve a fitting decision. Separate direct measurements, derived proxies and
   downstream outcomes. Revisit the process list after inspecting the data.
   For example, harvest mass can constrain net production. A stressed harvest
   alone cannot distinguish a low growth potential from a high potential with a
@@ -239,6 +242,13 @@ with bias, RMSE in measurement units and matched count. Keep observation
 identities fixed within each comparison and flag missing predictions. If leaf
 area improves while stage dates drift on dry plots, inspect those trajectories
 and the water-stress feedback before reopening phenology.
+Check the priority output and its components against declared tolerances
+when releasing forcing and before accepting the coupled fit. A better objective
+can coexist with a component outside its tolerance. If a check fails, locate
+where the discrepancy first appears on comparable support. Reopen a parameter
+only when its role and the available contrast justify a test. If evidence or
+budget runs out, report the failed or unresolved check even if the vector is
+frozen for evaluation.
 Repeat the affected blocks or refine them jointly while changes exceed the
 declared tolerances for scores and parameter movement. If blocks trade errors
 or oscillate, check identifiability and report the tradeoff. Use the reserved
