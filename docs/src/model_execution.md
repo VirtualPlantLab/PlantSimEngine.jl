@@ -130,6 +130,12 @@ starts a new timeline from the model's current state. For independent repeats,
 construct a fresh model or call `deepcopy(initial_model)` before the first run. Use
 `continue!` or `step!` to advance the same timeline.
 
+If an error occurs during a step, `current_step(sim)` still reports the last
+completed step. The failed step may already have changed statuses or published
+outputs. Start a new simulation from a valid initial state. If validation
+fails before execution of the next step starts, you can correct the input
+and try again on the same simulation.
+
 When a model creates, removes, or reparents an object, the same preparation
 operators refresh the affected membership and connections before later
 applications use them. Unaffected targets, references, and compatible execution

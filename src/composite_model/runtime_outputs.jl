@@ -17,8 +17,10 @@ end
     application_id::Symbol,
     time::Float64,
 )
-    haskey(plan.accepted_call_times, application_id) &&
-        (plan.accepted_call_times[application_id] = time)
+    latest = get(plan.accepted_call_times, application_id, nothing)
+    if !isnothing(latest) && time > latest
+        plan.accepted_call_times[application_id] = time
+    end
     return nothing
 end
 
@@ -47,8 +49,8 @@ end
     TemporalDependencyBuffer{T} <: AbstractVector{Tuple{Float64,T}}
 
 Typed, bounded storage for an output retained only to satisfy temporal model
-dependencies. Requested and `outputs=:all` streams continue to use append-only
-vectors. The logical indexing order is oldest to newest, independently of the
+dependencies. Requested and `outputs=:all` streams use vectors without a size
+limit. The logical indexing order is oldest to newest, independently of the
 physical circular-buffer layout.
 """
 mutable struct TemporalDependencyBuffer{T} <: AbstractVector{Tuple{Float64,T}}
@@ -1396,6 +1398,9 @@ function _due_application_schedule_entries!(
         "Application schedule expected a step after " * string(schedule.last_step) *
         ", got " * string(step) * ".",
     )
+    # Record the attempt before mutating the schedule. The simulation only
+    # advances its completed step after all applications have finished.
+    schedule.last_step = step
     due = schedule.due_entry_indices
     empty!(due)
     for entry_index in plan.always_entry_indices
@@ -1424,7 +1429,6 @@ function _due_application_schedule_entries!(
             push!(due, entry_index)
     end
     sort!(due)
-    schedule.last_step = step
     return due
 end
 
@@ -1836,14 +1840,6 @@ end
         application.id, compiled.status_views_by_target[key])
 end
 
-function _set_status_if_present!(status::Status, variable::Symbol, value)
-    hasproperty(status, variable) || error(
-        "Cannot materialize input `$(variable)` because consumer status has no such variable."
-    )
-    status[variable] = value
-    return status
-end
-
 _model_stream_key(application_id::Symbol, object_id::ObjectId, variable::Symbol) =
     (application_id, object_id, variable)
 
@@ -2220,17 +2216,39 @@ function _model_remove_sample_time!(samples, sample_time::Float64)
     return samples
 end
 
-@inline function _model_publish_sample!(samples, sample_time::Float64, value; copy_value::Bool=true)
-    if !isempty(samples) &&
-       isapprox(last(samples)[1], sample_time; atol=1.0e-8, rtol=0.0)
-        pop!(samples)
-    elseif !isempty(samples) && last(samples)[1] > sample_time
-        _model_remove_sample_time!(samples, sample_time)
+function _model_publish_earlier_sample!(samples, sample)
+    time = first(sample)
+    _model_remove_sample_time!(samples, time)
+    # A full dependency buffer retains its newest samples.
+    if samples isa TemporalDependencyBuffer && length(samples) == length(samples.times) &&
+       time < first(samples)[1]
+        return samples
     end
+    push!(samples, sample)
+    index = lastindex(samples)
+    while index > 1 && samples[index - 1][1] > time
+        samples[index] = samples[index - 1]
+        index -= 1
+    end
+    samples[index] = sample
+    return samples
+end
+
+@inline function _model_publish_sample!(samples, sample_time::Float64, value; copy_value::Bool=true)
     # A model may update an array or a nested mutable value in place on its next
     # execution. Published history must remain independent of that live state.
     # Use the same private copy as for temporal inputs.
-    push!(samples, (sample_time, copy_value ? _private_initial_value(value) : value))
+    sample = (sample_time, copy_value ? _private_initial_value(value) : value)
+    if !isempty(samples)
+        latest = last(samples)[1]
+        if isapprox(latest, sample_time; atol=1.0e-8, rtol=0.0)
+            samples[end] = sample
+            return samples
+        elseif latest > sample_time
+            return _model_publish_earlier_sample!(samples, sample)
+        end
+    end
+    push!(samples, sample)
     return samples
 end
 
@@ -3133,15 +3151,6 @@ end
         provider.sampled_environment,
         Int(round(time)),
     )
-end
-
-@inline function _model_execution_batch_environment(
-    provider::RawGlobalModelEnvironment{<:PreparedGlobalEnvironmentRows},
-    env_bindings,
-    application,
-    time,
-)
-    return @inbounds provider.sampled_environment.rows[Int(round(time))]
 end
 
 @inline function _model_execution_batch_environment(
@@ -4997,25 +5006,6 @@ function _same_model_output_retention(
            current.retained_outputs_by_application
 end
 
-function _model_status_view_refresh_is_pure_addition(
-    previous_status_views,
-    current_status_views,
-)
-    previous_keys = keys(previous_status_views)
-    current_keys = keys(current_status_views)
-    all(key -> haskey(current_status_views, key), previous_keys) || return false
-    new_keys = [
-        key for key in current_keys if !haskey(previous_status_views, key)
-    ]
-    isempty(new_keys) && return false
-    previous_object_ids = Set(last(key) for key in previous_keys)
-    added_object_ids = Set(
-        last(key) for key in new_keys if !(last(key) in previous_object_ids)
-    )
-    isempty(added_object_ids) && return false
-    return all(key -> last(key) in added_object_ids, new_keys)
-end
-
 _retention_destination_ids(::NoCompiledDistributedOutputs) = nothing
 _retention_destination_ids(outputs::CompiledDistributedOutputs) =
     outputs.destination_ids_by_application_variable
@@ -5277,18 +5267,17 @@ end
     )
 end
 
-_call_target_matches(targets::CallTargets, application, object_id::ObjectId) =
-    _call_binding_target_matches(targets.binding, application, object_id)
-
 @inline function _with_call_execution_batch(f::F, targets::CallTargets, batches, index::Int) where {F}
     return _with_metadata_entry(batches, index) do batch
         _with_execution_batch(f, targets.batch_schema, batch)
     end
 end
 
-function Base.length(targets::CallTargets)
+Base.length(targets::CallTargets) =
+    _call_target_count(targets, _materialize_call_execution_batches!(targets))
+
+function _call_target_count(targets, batches)
     count = 0
-    batches = _materialize_call_execution_batches!(targets)
     for index in eachindex(batches)
         count += _with_call_execution_batch(targets, batches, index) do batch
             length(batch.targets)
@@ -5460,13 +5449,7 @@ end
 function _refill_call_target_buffer!(values::Vector{V}, targets::CallTargets,
     batches::Union{Tuple,AbstractVector},
 ) where {V}
-    count = 0
-    for index in eachindex(batches)
-        count += _with_call_execution_batch(targets, batches, index) do batch
-            length(batch.targets)
-        end
-    end
-    resize!(values, count)
+    resize!(values, _call_target_count(targets, batches))
     written = 0
     for index in eachindex(batches)
         next_count = let offset=written
@@ -6756,28 +6739,6 @@ end
     return frame
 end
 
-@inline function _run_call_kernel!(model, status, environment, context, output_bindings)
-    run!(model, status, environment, context.constants, context)
-    if context.publication_allowed
-        isempty(output_bindings) ||
-            _model_publish_runtime_outputs!(output_bindings, context.time)
-        _record_model_call_publication!(
-            context.output_retention, context.application.id, context.time,
-        )
-    end
-    return nothing
-end
-
-@inline function _run_evaluated_call_kernel!(
-    model, status, environment, context, output_bindings, frame::CallEvaluationFrame,
-)
-    run!(model, status, environment, context.constants, context)
-    if context.publication_allowed
-        _publish_evaluated_call!(frame, output_bindings, context)
-    end
-    return nothing
-end
-
 @noinline function _run_owned_call_kernel!(
     owner::CompiledExecutionTarget,
     environment,
@@ -6787,14 +6748,9 @@ end
     # Sampling can erase the environment type on either hard-call path.
     # Cross that boundary with the mutable owner, then read its typed payload
     # here instead of boxing model/status/output tuples as dispatch arguments.
-    if frame === nothing
-        _run_call_kernel!(
-            owner.model, owner.status_view.status, environment, context, owner.output_bindings,
-        )
-    else
-        _run_evaluated_call_kernel!(
-            owner.model, owner.status_view.status, environment, context, owner.output_bindings, frame,
-        )
+    run!(owner.model, owner.status_view.status, environment, context.constants, context)
+    if context.publication_allowed
+        _publish_evaluated_call!(frame, owner.output_bindings, context)
     end
     return nothing
 end
@@ -7282,6 +7238,96 @@ function _runtime_performance_count_lifecycle_delta!(performance, delta)
     return nothing
 end
 
+@inline function _refresh_simulation_environment_bindings!(
+    simulation::Simulation, environment_owner, previous_environment_bindings, started_at,
+)
+    model = simulation.model
+    simulation.environment_bindings = _refresh_environment_bindings!(
+        model,
+        simulation.compiled,
+        environment_owner;
+        environment_schema=simulation.environment_bindings.environment_schema,
+    )
+    _runtime_performance_finish!(
+        simulation.performance,
+        :environment_refresh,
+        started_at,
+    )
+    _runtime_performance_count!(
+        simulation.performance,
+        :environment_refreshes,
+    )
+    if !isnothing(simulation.performance)
+        _runtime_performance_count!(
+            simulation.performance,
+            :environment_bindings_replaced,
+            _changed_environment_binding_count(
+                previous_environment_bindings,
+                simulation.environment_bindings.by_target,
+            ),
+        )
+        _runtime_performance_count!(
+            simulation.performance,
+            :environment_bindings_removed,
+            _removed_environment_binding_count(
+                previous_environment_bindings,
+                simulation.environment_bindings.by_target,
+            ),
+        )
+    end
+    return nothing
+end
+
+@inline function _refresh_simulation_execution_plan!(
+    simulation::Simulation,
+    changed_application_ids,
+    changed_target_ids=simulation.compiled.changed_execution_target_ids,
+)
+    started_at = _runtime_performance_start(simulation.performance)
+    execution_refresh = _refresh_model_execution_plan(
+        simulation.execution_plan,
+        simulation.compiled,
+        simulation.environment_bindings,
+        simulation.temporal_streams,
+        simulation.output_retention,
+        simulation.constants,
+        simulation.performance,
+        changed_application_ids,
+        changed_target_ids,
+    )
+    simulation.execution_plan = execution_refresh.plan
+    _runtime_performance_finish!(
+        simulation.performance,
+        :execution_plan_compile,
+        started_at,
+    )
+    _runtime_performance_finish!(
+        simulation.performance,
+        :execution_plan_and_model_bundle_compile,
+        started_at,
+    )
+    _runtime_performance_count!(
+        simulation.performance,
+        :execution_plan_compiles,
+    )
+    _runtime_performance_count!(
+        simulation.performance,
+        :execution_targets_constructed,
+        execution_refresh.targets_constructed,
+    )
+    _runtime_performance_count!(
+        simulation.performance,
+        :execution_batches_constructed,
+        execution_refresh.batches_constructed,
+    )
+    _runtime_performance_count!(
+        simulation.performance,
+        :execution_groups_reused,
+        execution_refresh.groups_reused,
+    )
+    return nothing
+end
+
 function _refresh_simulation_runtime!(simulation::Simulation)
     model = simulation.model
     unobserved_compiled_owner = simulation.compiled !== getfield(model, :binding_cache)
@@ -7320,6 +7366,10 @@ function _refresh_simulation_runtime!(simulation::Simulation)
             model, simulation.compiled;
             performance=simulation.performance,
         )
+        if unobserved_compiled_owner || lifecycle.structural_kind in (:structural, :full)
+            _retire_orphaned_call_cohorts!(simulation.temporal_streams.cohorts,
+                simulation.compiled.call_bindings_by_target, lifecycle.removed)
+        end
         # A previously published owner can change membership beyond the
         # pending lifecycle delta, including at the same topology revision.
         # Ordinary observed growth retains incremental request checks.
@@ -7435,84 +7485,14 @@ function _refresh_simulation_runtime!(simulation::Simulation)
         started_at = _runtime_performance_start(simulation.performance)
         environment_owner = _current_environment_binding_owner(model, simulation.environment_bindings)
         environment_delta_covers_runtime = environment_owner === simulation.environment_bindings
-        simulation.environment_bindings = _refresh_environment_bindings!(
-            model,
-            simulation.compiled,
-            environment_owner;
-            environment_schema=simulation.environment_bindings.environment_schema,
+        _refresh_simulation_environment_bindings!(
+            simulation, environment_owner, previous_environment_bindings, started_at,
         )
-        _runtime_performance_finish!(
-            simulation.performance,
-            :environment_refresh,
-            started_at,
-        )
-        _runtime_performance_count!(
-            simulation.performance,
-            :environment_refreshes,
-        )
-        if !isnothing(simulation.performance)
-            _runtime_performance_count!(
-                simulation.performance,
-                :environment_bindings_replaced,
-                _changed_environment_binding_count(
-                    previous_environment_bindings,
-                    simulation.environment_bindings.by_target,
-                ),
-            )
-            _runtime_performance_count!(
-                simulation.performance,
-                :environment_bindings_removed,
-                _removed_environment_binding_count(
-                    previous_environment_bindings,
-                    simulation.environment_bindings.by_target,
-                ),
-            )
-        end
         changed_execution_application_ids = !unobserved_compiled_owner &&
                                             output_retention_reused && environment_delta_covers_runtime ?
                                             simulation.compiled.changed_execution_application_ids :
                                             nothing
-        started_at = _runtime_performance_start(simulation.performance)
-        execution_refresh = _refresh_model_execution_plan(
-            simulation.execution_plan,
-            simulation.compiled,
-            simulation.environment_bindings,
-            simulation.temporal_streams,
-            simulation.output_retention,
-            simulation.constants,
-            simulation.performance,
-            changed_execution_application_ids,
-        )
-        simulation.execution_plan = execution_refresh.plan
-        _runtime_performance_finish!(
-            simulation.performance,
-            :execution_plan_compile,
-            started_at,
-        )
-        _runtime_performance_finish!(
-            simulation.performance,
-            :execution_plan_and_model_bundle_compile,
-            started_at,
-        )
-        _runtime_performance_count!(
-            simulation.performance,
-            :execution_plan_compiles,
-        )
-        _runtime_performance_count!(
-            simulation.performance,
-            :execution_targets_constructed,
-            execution_refresh.targets_constructed,
-        )
-        _runtime_performance_count!(
-            simulation.performance,
-            :execution_batches_constructed,
-            execution_refresh.batches_constructed,
-        )
-        _runtime_performance_count!(
-            simulation.performance,
-            :execution_groups_reused,
-            execution_refresh.groups_reused,
-        )
+        _refresh_simulation_execution_plan!(simulation, changed_execution_application_ids)
     elseif environment_bindings_dirty(model) ||
            simulation.environment_bindings !== getfield(model, :environment_binding_cache) ||
            simulation.environment_bindings.environment_revision !=
@@ -7557,80 +7537,11 @@ function _refresh_simulation_runtime!(simulation::Simulation)
             simulation.environment_bindings.by_target,
         )
         started_at = _runtime_performance_start(simulation.performance)
-        simulation.environment_bindings = _refresh_environment_bindings!(
-            model,
-            simulation.compiled,
-            environment_owner;
-            environment_schema=simulation.environment_bindings.environment_schema,
+        _refresh_simulation_environment_bindings!(
+            simulation, environment_owner, previous_environment_bindings, started_at,
         )
-        _runtime_performance_finish!(
-            simulation.performance,
-            :environment_refresh,
-            started_at,
-        )
-        _runtime_performance_count!(
-            simulation.performance,
-            :environment_refreshes,
-        )
-        if !isnothing(simulation.performance)
-            _runtime_performance_count!(
-                simulation.performance,
-                :environment_bindings_replaced,
-                _changed_environment_binding_count(
-                    previous_environment_bindings,
-                    simulation.environment_bindings.by_target,
-                ),
-            )
-            _runtime_performance_count!(
-                simulation.performance,
-                :environment_bindings_removed,
-                _removed_environment_binding_count(
-                    previous_environment_bindings,
-                    simulation.environment_bindings.by_target,
-                ),
-            )
-        end
-        started_at = _runtime_performance_start(simulation.performance)
-        execution_refresh = _refresh_model_execution_plan(
-            simulation.execution_plan,
-            simulation.compiled,
-            simulation.environment_bindings,
-            simulation.temporal_streams,
-            simulation.output_retention,
-            simulation.constants,
-            simulation.performance,
-            changed_environment_application_ids,
-            changed_environment_target_ids,
-        )
-        simulation.execution_plan = execution_refresh.plan
-        _runtime_performance_finish!(
-            simulation.performance,
-            :execution_plan_compile,
-            started_at,
-        )
-        _runtime_performance_finish!(
-            simulation.performance,
-            :execution_plan_and_model_bundle_compile,
-            started_at,
-        )
-        _runtime_performance_count!(
-            simulation.performance,
-            :execution_plan_compiles,
-        )
-        _runtime_performance_count!(
-            simulation.performance,
-            :execution_targets_constructed,
-            execution_refresh.targets_constructed,
-        )
-        _runtime_performance_count!(
-            simulation.performance,
-            :execution_batches_constructed,
-            execution_refresh.batches_constructed,
-        )
-        _runtime_performance_count!(
-            simulation.performance,
-            :execution_groups_reused,
-            execution_refresh.groups_reused,
+        _refresh_simulation_execution_plan!(
+            simulation, changed_environment_application_ids, changed_environment_target_ids,
         )
     end
     simulation.runtime_revision = model.runtime_revision
@@ -7816,15 +7727,25 @@ function _incremental_output_request_object_ids(delta)
     return ObjectId[snapshot.id for snapshot in delta.added]
 end
 
-function _continue_scene!(simulation::Simulation, steps::Integer)
+@noinline function _unfinished_simulation_step(step::Int)
+    throw(ArgumentError(
+        "Cannot continue a simulation with unfinished step $(step). " *
+        "After a step has failed, start a new simulation from valid initial state.",
+    ))
+end
+
+function _simulation_step_range(simulation::Simulation, steps::Integer)
+    current_step = simulation.current_step
+    last_step = simulation.execution_plan.schedule.last_step
+    last_step <= current_step || _unfinished_simulation_step(last_step)
     steps >= 0 || throw(ArgumentError("`steps` must be non-negative, got $(string(steps))."))
-    if iszero(steps)
-        _refresh_timeline!(simulation, simulation.execution_plan.topology)
-        return simulation
-    end
-    final_step = Base.Checked.checked_add(simulation.current_step, Int(steps))
-    start_step = Base.Checked.checked_add(simulation.current_step, 1)
-    for step in start_step:final_step
+    iszero(steps) && return 1:0
+    final_step = Base.Checked.checked_add(current_step, Int(steps))
+    return (current_step + 1):final_step
+end
+
+function _continue_scene!(simulation::Simulation, steps::Integer)
+    for step in _simulation_step_range(simulation, steps)
         _refresh_timeline!(simulation, simulation.execution_plan.topology)
         _run_model_execution_step!(simulation, step)
         simulation.current_step = step
@@ -8429,6 +8350,10 @@ end
 
 Advance an existing [`Simulation`](@ref) without resetting its timeline,
 retained streams, temporal dependency history, or environment position.
+If execution of a step throws, the exception propagates and
+`current_step` still reports the last completed step. The failed
+step may have changed live state or published outputs. Further calls to
+`continue!` or `step!` on that simulation throw an `ArgumentError`.
 """
 continue!(simulation::Simulation; steps::Integer=1) =
     _continue_scene!(simulation, steps)

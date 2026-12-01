@@ -40,6 +40,15 @@ function PlantSimEngine.run!(
     return nothing
 end
 
+struct SourceCompilerFailAfterWrite <: AbstractSource_Compiler_SignalModel end
+PlantSimEngine.outputs_(::SourceCompilerFailAfterWrite) = (visits=0,)
+
+function PlantSimEngine.run!(::SourceCompilerFailAfterWrite, status, environment, constants, context)
+    status.visits += 1
+    status.visits == 2 && error("generated kernel interrupted after its second write")
+    return nothing
+end
+
 PlantSimEngine.@process "source_compiler_consumer" verbose = false
 struct SourceCompilerConsumerModel <: AbstractSource_Compiler_ConsumerModel end
 
@@ -867,6 +876,8 @@ end
         steps=1,
         outputs=:all,
     )
+    @test_throws OverflowError generated_run(generated_simulation; steps=typemax(Int))
+    @test current_step(generated_simulation) == 1
     generated_run(generated_simulation; steps=4)
 
     normal_simulation = run!(
@@ -874,6 +885,8 @@ end
         steps=1,
         outputs=:all,
     )
+    @test_throws OverflowError continue!(normal_simulation; steps=typemax(Int))
+    @test current_step(normal_simulation) == 1
     continue!(normal_simulation; steps=4)
 
     generated_scene = final_state(generated_simulation, One(scale=:Scene))
@@ -887,6 +900,25 @@ end
         collect_outputs(generated_simulation; sink=nothing),
         collect_outputs(normal_simulation; sink=nothing),
     )
+end
+
+@testset "Readable source stops a partially executed simulation" begin
+    model = CompositeModel(Object(:sample); applications=(
+        ModelSpec(SourceCompilerFailAfterWrite(); on=One(id=:sample)),))
+    source = Authoring.compiled_model_source(model; function_name=:failing_source_model!)
+    generated_module = Module(gensym(:FailingSourceModel))
+    Base.include_string(generated_module, source)
+    generated_run = Core.eval(generated_module, :failing_source_model!)
+
+    simulation = run!(model; steps=1)
+    @test_throws ErrorException("generated kernel interrupted after its second write") generated_run(simulation)
+    @test current_step(simulation) == 1
+    @test final_state(simulation).visits == 2
+
+    @test_throws "failed" generated_run(simulation; steps=0)
+    @test_throws ArgumentError generated_run(simulation; steps=1)
+    @test_throws ArgumentError step!(simulation)
+    @test final_state(simulation).visits == 2
 end
 
 @testset "Readable source compatibility guard" begin

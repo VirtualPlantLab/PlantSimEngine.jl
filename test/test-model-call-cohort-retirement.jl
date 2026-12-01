@@ -302,6 +302,38 @@ end
     @test ObjectId(:later_leaf) in view_ids(call_targets(data.capture[], :left))
 end
 
+@testset "removing a caller releases both its call namespaces" begin
+    for (transform, external_refresh) in ((identity, false), (PSE._with_object_id_domain, true))
+        model = transform(CompositeModel(
+            Object(:first; scale=:Scene, status=Status(caller_visits=0)),
+            Object(:second; scale=:Scene, status=Status(caller_visits=0)),
+            Object(1; scale=:Leaf, status=Status(leaf_visits=0));
+            applications=(
+                ModelSpec(Caller(Ref{Any}(nothing)); name=:caller, on=Many(scale=:Scene),
+                    calls=(left=Many(scale=:Leaf, within=SceneScope(), application=:leaf),
+                        right=Many(scale=:Leaf, within=SceneScope(), application=:leaf))),
+                ModelSpec(Leaf(); name=:leaf, on=Many(scale=:Leaf)),
+            )))
+        simulation = run!(model; steps=1, outputs=:all)
+        store = simulation.temporal_streams.cohorts
+        call_owners(index) = Set(PSE._execution_key_owner(k) for k in keys(index)
+            if !isnothing(PSE._execution_key_owner(k)))
+        owners(ids) = Set((:caller, ObjectId(id), name, :manual) for id in ids for name in (:left, :right))
+        for index in (store.locations, store.cohorts)
+            @test call_owners(index) == owners((:first, :second))
+        end
+        @test model_status(model, 1).leaf_visits == 4
+        remove_object!(model, :first)
+        external_refresh && PSE.Advanced.refresh_bindings!(model)
+        step!(simulation)
+        for index in (store.locations, store.cohorts)
+            @test call_owners(index) == owners((:second,))
+        end
+        @test model_status(model, 1).leaf_visits == 6
+        @test collect(outputs(simulation)[(:caller, ObjectId(:first), :caller_visits)]) == [(1.0, 1)]
+    end
+end
+
 @testset "an initially empty Many retains its prepared Status and real Symbol identity family" begin
     function empty_closed(model)
         closed = PSE._with_object_id_domain(model)

@@ -9,6 +9,7 @@ struct NativeCompilationSource <: AbstractNative_Compilation_SourceModel
     increment::Float32
 end
 
+struct NativeCompilationFailAfterWrite <: AbstractNative_Compilation_SourceModel end
 struct NativeCompilationReader <: AbstractNative_Compilation_ReaderModel end
 struct NativeCompilationArray <: AbstractNative_Compilation_UnsupportedModel end
 struct NativeCompilationDistributed <: AbstractNative_Compilation_UnsupportedModel end
@@ -17,6 +18,7 @@ struct NativeCompilationWeather{Variable} <: AbstractNative_Compilation_Unsuppor
 struct NativeCompilationRemappedWeather <: AbstractNative_Compilation_UnsupportedModel end
 
 PlantSimEngine.outputs_(::NativeCompilationSource) = (total=0.0f0,)
+PlantSimEngine.outputs_(::NativeCompilationFailAfterWrite) = (visits=0,)
 PlantSimEngine.inputs_(::NativeCompilationReader) = (incoming=Required(Float32),)
 PlantSimEngine.outputs_(::NativeCompilationReader) = (observed=0.0f0,)
 PlantSimEngine.outputs_(::NativeCompilationArray) = (samples=Float32[],)
@@ -28,6 +30,12 @@ PlantSimEngine.environment_inputs_(::NativeCompilationRemappedWeather) = (signal
 
 function PlantSimEngine.run!(model::NativeCompilationSource, status, environment, constants, ::RunContext)
     status.total += model.increment
+    return nothing
+end
+
+function PlantSimEngine.run!(::NativeCompilationFailAfterWrite, status, environment, constants, ::RunContext)
+    status.visits += 1
+    status.visits == 2 && error("kernel interrupted after its second write")
     return nothing
 end
 
@@ -247,6 +255,23 @@ end
     live_scene = native_compilation_scene()
     run!(live_scene; steps=0, constants=(scale=3.0f0,))
     @test_throws ArgumentError Compilation.prepare(live_scene)
+end
+
+@testset "Ordinary and prepared simulations stop after a kernel error" begin
+    model = CompositeModel(Object(:sample); applications=(
+        ModelSpec(NativeCompilationFailAfterWrite(); on=One(id=:sample)),))
+    prepared = Compilation.prepare(model)
+    ordinary = run!(model; steps=0)
+    for simulation in (ordinary, prepared)
+        @test_throws ErrorException("kernel interrupted after its second write") continue!(simulation; steps=3)
+        @test current_step(simulation) == 1
+        @test final_state(simulation).visits == 2
+
+        @test occursin("failed", native_compilation_rejection(() -> step!(simulation)))
+        @test occursin("failed", native_compilation_rejection(() -> continue!(simulation; steps=0)))
+        @test current_step(simulation) == 1
+        @test final_state(simulation).visits == 2
+    end
 end
 
 @testset "A prepared program rejects topology changes" begin

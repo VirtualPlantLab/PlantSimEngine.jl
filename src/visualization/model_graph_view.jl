@@ -559,7 +559,6 @@ function _explain_initialization(report::CompositeModelCompilationReport)
         report.input_bindings, views, report.initial_status_variables, bindings)
 end
 
-_model_graph_object_id(value) = value isa ObjectId ? value.value : value
 _model_graph_application_node_id(id) = string("application:", id)
 function _model_graph_object_id_key(id)
     value = ObjectId(id).value

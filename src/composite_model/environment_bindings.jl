@@ -678,7 +678,7 @@ end
 @inline _environment_row_at_step(
     prepared::PreparedGlobalEnvironmentRows,
     step::Int,
-) = @inbounds prepared.rows[step]
+) = prepared.rows[step]
 
 # These are row-type declarations, not calls to sample arbitrary providers.
 function _global_environment_raw_sample_type(source)

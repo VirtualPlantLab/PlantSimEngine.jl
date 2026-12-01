@@ -79,13 +79,11 @@ function compiled_model_source(
         "end\n\n",
         "function ", function_name,
         "(simulation::PlantSimEngine.Simulation; steps::Integer=1)\n",
-        "    steps >= 0 || error(\"`steps` must be non-negative, got \$(steps).\")\n",
+        "    timesteps = PlantSimEngine._simulation_step_range(simulation, steps)\n",
         "    PlantSimEngine._compiled_source_assert_compatible(\n",
         "        simulation, ", repr(source_id), ",\n",
         "    )\n",
-        "    first_step = simulation.current_step + 1\n",
-        "    final_step = simulation.current_step + steps\n",
-        "    for timestep in first_step:final_step\n",
+        "    for timestep in timesteps\n",
         "        due_applications = PlantSimEngine._compiled_source_prepare_step!(\n",
         "            simulation, timestep,\n",
         "        )\n",
@@ -1023,7 +1021,7 @@ function _compiled_source_kernel! end
 
 function _compiled_source_run_call_target!(
     source_id::Val,
-    targets::CallTargets,
+    invocation::Union{CallTargets,CallTarget},
     application::CompiledModelApplication,
     target::CompiledExecutionTarget,
     publish::Bool,
@@ -1031,55 +1029,41 @@ function _compiled_source_run_call_target!(
     environment,
     frame,
 )
-    _record_call_execution!(target.call_context_cache, frame)
+    cache = target.call_context_cache
+    _record_call_execution!(cache, frame)
     status = _materialize_model_inputs!(
         target.status_view.status,
         target.input_bindings,
-        targets.compiled,
+        invocation.compiled,
         application,
-        targets.temporal_streams,
-        targets.time,
+        invocation.temporal_streams,
+        invocation.time,
     )
     environment_value = sampled_environment isa UnspecifiedModelEnvironment ?
                         _model_environment_for_binding(
-        targets.environment_bindings,
+        invocation.environment_bindings,
         application,
         target.environment_binding,
-        targets.time,
+        invocation.time,
         environment,
     ) : sampled_environment
-    publication_allowed = publish && targets.publication_allowed
-    reusable_context =
-        target.context isa RunContext &&
-        typeof(target.context.environment) === typeof(environment)
-    context = _prepare_model_execution_context!(
-        reusable_context ? target.context : nothing,
-        targets.compiled,
-        targets.environment_bindings,
-        application,
-        target.object_id,
-        target.bound_inputs,
-        target.output_targets,
-        target.call_bindings,
-        targets.temporal_streams,
-        targets.output_retention,
-        targets.time,
-        targets.constants,
-        publication_allowed,
-        environment,
-    )
-    reusable_context && (target.context = context)
-    _compiled_source_kernel!(
-        source_id,
-        Val(application.id),
-        target.model,
-        status,
-        environment_value,
-        targets.constants,
-        context,
-    )
-    if publication_allowed
-        _publish_evaluated_call!(frame, target.output_bindings, context)
+    publication_allowed = publish && invocation.publication_allowed
+    acquired = !cache.in_use
+    acquired && (cache.in_use = true)
+    try
+        context = _prepare_cached_call_context!(
+            cache, acquired, invocation.compiled, invocation.environment_bindings,
+            application, target.object_id, target.bound_inputs, target.output_targets,
+            target.call_bindings, invocation.temporal_streams, invocation.output_retention,
+            invocation.time, invocation.constants, publication_allowed, environment,
+        )
+        _compiled_source_kernel!(source_id, Val(application.id), target.model, status,
+            environment_value, invocation.constants, context)
+        if context.publication_allowed
+            _publish_evaluated_call!(frame, target.output_bindings, context)
+        end
+    finally
+        acquired && (cache.in_use = false)
     end
     return nothing
 end
@@ -1179,62 +1163,9 @@ end
 function _compiled_source_run_call_target!(source_id::Val, target::CallTarget,
     publish::Bool, sampled_environment, selected_environment,
 )
-    frame = _record_call_execution!(target.context_cache)
-    status = _materialize_model_inputs!(
-        target.status,
-        target.temporal_inputs,
-        target.compiled,
-        target.application,
-        target.temporal_streams,
-        target.time,
-    )
-    environment_value = sampled_environment isa UnspecifiedModelEnvironment ?
-                        _model_environment_for_binding(
-        target.environment_bindings,
-        target.application,
-        target.environment_binding,
-        target.time,
-        selected_environment,
-    ) : sampled_environment
-    publication_allowed = publish && target.publication_allowed
-    _prepare_runtime_call_targets!(
-        target.calls,
-        target.compiled,
-        target.environment_bindings,
-        target.temporal_streams,
-        target.output_retention,
-        target.time,
-        target.constants,
-        publication_allowed,
-        selected_environment,
-    )
-    context = RunContext(
-        target.compiled,
-        target.environment_bindings,
-        target.application,
-        target.object_id,
-        target.calls,
-        target.bound_inputs,
-        target.output_targets,
-        target.temporal_streams,
-        target.output_retention,
-        target.time,
-        target.constants,
-        publication_allowed,
-        selected_environment,
-    )
-    _compiled_source_kernel!(
-        source_id,
-        Val(target.application.id),
-        target.model,
-        status,
-        environment_value,
-        target.constants,
-        context,
-    )
-    if publication_allowed
-        _publish_evaluated_call!(frame, target.output_bindings, context)
-    end
+    _compiled_source_run_call_target!(source_id, target, target.application,
+        target.execution_target, publish, sampled_environment, selected_environment,
+        _active_call_evaluation())
     return target
 end
 

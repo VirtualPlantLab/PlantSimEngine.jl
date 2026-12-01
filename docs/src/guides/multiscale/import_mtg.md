@@ -93,8 +93,13 @@ prepared for its models. `source_node(model, young)` returns the live MTG
 node, and `object_id(model, node)` gives its simulation identifier.
 Use a key such as `tag` for field notes. The default MTG adapter uses
 `kind` and `species` to select model objects, and `name` for display.
-To grow an MTG in a native application, use a version of MultiScaleTreeGraph
-that provides `prepare_node_edits`. PSE infers the types of the default
+
+### Grow an MTG in a native application
+
+Native growth needs both tree-edit preparation and the application-specific
+simulation preparation described in the [JuliaC guide](../compile_scenario.md).
+For the tree, use a version of MultiScaleTreeGraph that provides
+`prepare_node_edits`. PSE infers the types of the default
 `kind`, `species` and `name` labels from the tree. Declare a column before
 preparation if future organs will inherit its default, for example
 `add_column!(root, :Leaf, :kind, Symbol; default=:expanding)`. An application

@@ -49,11 +49,5 @@ function _distributed_output_names(model)
     return Tuple(name for name in keys(schema) if schema[name] isa Distributed)
 end
 
-function _distributed_output_schema(model)
-    schema = _output_schema(model)
-    names = Tuple(name for name in keys(schema) if schema[name] isa Distributed)
-    return NamedTuple{names}(map(name -> schema[name].declaration, names))
-end
-
 _output_value_type(value) = typeof(value)
 _output_value_type(value::Distributed) = _input_expected_type(value.declaration)

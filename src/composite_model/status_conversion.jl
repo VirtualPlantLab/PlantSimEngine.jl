@@ -75,9 +75,6 @@ function _status_conversion_policy(type_promotion, status_transform)
     )
 end
 
-_status_conversion_rules(model) = model.status_conversion.rules
-_status_transform(model) = model.status_conversion.transform
-
 function _status_conversion_context(; object_id=nothing, application_id=nothing, origin=:unknown)
     parts = String["status variable"]
     isnothing(object_id) || push!(parts, "on object `$(_object_id_text(ObjectId(object_id)))`")
@@ -118,7 +115,6 @@ function _matching_status_type_rule_for_type(rules, value_type)
         "overlapping source type.",
     )
 end
-
 
 _matching_status_type_rule(rules, value) =
     _matching_status_type_rule_for_type(rules, typeof(value))

@@ -133,6 +133,24 @@ end
 _retire_call_cohort_targets!(::Nothing, binding, batches;
     schema=OpenExecutionCohortSchema(), batch_schema=nothing) = nothing
 
+# A retired caller cannot materialize its calls again to release their targets.
+# Detach its namespaces from the simulation without touching target payloads or streams.
+function _retire_orphaned_call_cohorts!(store::ExecutionCohortStore{I}, bindings_by_target, removed) where {I}
+    removed_ids = Set{I}()
+    for snapshot in removed
+        push!(removed_ids, snapshot.id::I)
+    end
+    function keep_entry(entry)
+        owner = _execution_key_owner(first(entry))
+        owner isa Tuple{Symbol,ObjectId,Symbol,Symbol} || return true
+        application_id, caller_id = owner
+        return !(caller_id in removed_ids) && haskey(bindings_by_target, (application_id, caller_id))
+    end
+    filter!(keep_entry, store.locations)
+    filter!(keep_entry, store.cohorts)
+    return nothing
+end
+
 _execution_call_owner(binding) = (
     binding.application_id,
     binding.consumer_id,

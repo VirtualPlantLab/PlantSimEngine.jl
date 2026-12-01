@@ -129,12 +129,6 @@ function _variable_contract_schema(model)
     return _validate_variable_contract_names(model, schema, _declared_contract_variable_names(model))
 end
 
-function _variable_contract(model, variable::Symbol)
-    contracts = _variable_contract_schema(model)
-    variable in keys(contracts) || return nothing
-    return contracts[variable]
-end
-
 function _contract_fields(contract::VariableContract)
     return (
         unit=contract.unit,

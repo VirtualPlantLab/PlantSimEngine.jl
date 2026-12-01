@@ -380,6 +380,9 @@ end
             @test sampled.unused === Int32(22)
             @test sampled.duration == Hour(1)
         end
+        @test_throws BoundsError step!(simulation)
+        @test current_step(simulation) == 3
+        @test final_state(simulation) == (seen=4f0, visits=3)
     end
 end
 

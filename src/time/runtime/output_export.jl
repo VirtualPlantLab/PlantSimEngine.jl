@@ -36,15 +36,6 @@ end
 OutputRequest(scale::Union{Symbol,AbstractString}, var::Symbol; kwargs...) =
     OutputRequest(Many(scale=Symbol(scale)), var; kwargs...)
 
-function _export_clock(request::OutputRequest, timeline::TimelineContext)
-    isnothing(request.clock) && return ClockSpec(1.0, 0.0)
-    clock = _clock_from_spec_timestep(request.clock, timeline)
-    isnothing(clock) && error(
-        "Unsupported clock specification `$(typeof(request.clock))` in OutputRequest `$(request.name)`."
-    )
-    return clock
-end
-
 function _normalize_output_requests(requests)
     isnothing(requests) && return ()
     requests isa OutputRequest && return (requests,)
