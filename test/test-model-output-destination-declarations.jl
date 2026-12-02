@@ -256,7 +256,7 @@ end
           initial_status_view
     performance = Advanced.runtime_performance(simulation)
     @test get(performance.counts, :status_views_constructed, 0) == 0
-    @test performance.counts[:execution_targets_constructed] == 1
+    @test performance.counts[:execution_targets_constructed] == 0
     @test only(model_objects(dynamic_scene; scale=:Leaf)).status.incident_par == 0.0
 end
 
