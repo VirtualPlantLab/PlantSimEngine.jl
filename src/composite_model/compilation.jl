@@ -969,11 +969,10 @@ function _finalize_authored_scenario(model, source_specs, authored_records, raw_
     failure = isnothing(failure_index) ? nothing : authored_records[failure_index]
     recipes = _graph_record_vector(AuthoredApplicationRecipe,
         (record for record in authored_records if record isa AuthoredApplicationRecipe))
-    birth_types = _prepared_birth_status_types(model)
-    program, input_plans = _prepare_authored_scenario_program(model, recipes, birth_types)
+    program, input_plans = _prepare_authored_scenario_program(model, recipes)
     status_manifest = _capture_authored_metadata(:status_manifest, nothing) do
         _prepare_status_manifest(model, authored_records, program, input_plans,
-            raw_families, birth_types)
+            raw_families)
     end
     if isnothing(failure) && status_manifest isa ScenarioPreparationFailure
         # A missing field family may be downstream of a rejected logical route
@@ -1608,7 +1607,7 @@ function _prepare_authored_scenario_graph(application_records, input_records, ca
         frozen_children, order, failures)
 end
 
-function _prepare_authored_scenario_program(model, recipes, birth_types)
+function _prepare_authored_scenario_program(model, recipes)
     applications = _graph_record_vector(AuthoredApplicationRecipe, recipes)
     output_records = _prepare_authored_output_records(applications)
     destinations = _authored_distributed_output_plans(applications, output_records)
@@ -1616,7 +1615,7 @@ function _prepare_authored_scenario_program(model, recipes, birth_types)
     # The program retains the complete ordered records, including captured failures.
     input_plans = CompiledModelInputPlan[]
     input_records = _prepare_authored_input_records!(input_plans, model, applications,
-        destinations, birth_types)
+        destinations)
     calls = Tuple(plan for application in applications for plan in application.call_plans)
     graph = _prepare_authored_scenario_graph(applications, input_plans, calls, destinations)
     return AuthoredScenarioProgram(output_records, input_records, calls, graph), input_plans
@@ -8667,12 +8666,15 @@ function _check_required_status_sources(_, ports, model, application_id, input, 
 end
 
 function _many_current_source_ids(model, consumer, producer, variant, selector,
-    evidence_selector, source_selectors, distributed, input, source_var)
+    source_selectors, distributed, input, source_var)
     current = Set{ObjectId}()
     if isnothing(producer)
         matcher = _authored_selector_matcher(selector)
         _many_scope_is_current(model, matcher) || return current
         matcher = _resolve_selector_matcher(model, matcher)
+        # Status membership supplies type evidence at construction. The real
+        # binding checks One/OptionalOne cardinality when the reader is active.
+        evidence_selector = _selector_from_status(selector) ? _selector_as_many(selector) : selector
         for consumer_id in _many_current_application_targets(model, consumer)
             ids = _dependency_object_ids(model, evidence_selector, matcher, consumer_id)
             if _selector_from_status(selector) && !isempty(ids)
@@ -8737,36 +8739,18 @@ function _disjoint_self_status_input(model, consumer, selector::Many)
 end
 
 function _prepare_input_reference_types(model, consumer, input, selector,
-    source_var, producer_ids, applications_by_id, writer_applications, distributed_output_plans, birth_types)
+    source_var, producer_ids, applications_by_id, writer_applications, distributed_output_plans)
     references = Any[]
-    evidence_selector = selector
     # A status read can see a canonical output before its first value has been
     # materialized. Its declared cell type does not create a stream dependency.
     if _selector_from_status(selector)
-        if birth_types !== nothing && !(selector isa Many && _disjoint_self_status_input(model, consumer, selector))
-            scale = _authored_selector_matcher(selector).scale
-            for (family, fields) in birth_types
-                _object_matches_selector_value(family, scale) || continue
-                for (field, R) in fields
-                    field === source_var && push!(references, R)
-                end
-            end
-            # Membership supplies type evidence. An actual One still enforces
-            # exactly one source when the prepared route binds in a simulation.
-            isempty(references) || (evidence_selector = _selector_as_many(selector))
-        end
         _add_status_writer_reference_types!(references, model, selector, source_var,
             get(writer_applications, source_var, ()), distributed_output_plans)
     end
     add(R) = R in references || push!(references, R)
-    declared_input = _configured_status_value_type(model.status_conversion, input,
-        getproperty(_application_ports(consumer).input_types, input), nothing)
-    fallback = if selector isa Many
-        !isnothing(declared_input) && declared_input <: AbstractVector ? eltype(declared_input) : Union{}
-    else
-        isnothing(declared_input) ? Union{} : declared_input
-    end
-    isconcretetype(fallback) || (fallback = Union{})
+    bound = _status_reader_value_bound(model, _application_ports(consumer), input, selector)
+    fallback = isnothing(bound) || bound === Union{} ? () : Base.uniontypes(bound)
+    all(isconcretetype, fallback) || (fallback = ())
     producers = isempty(producer_ids) ? (nothing,) : producer_ids
     for producer_id in producers
         producer = isnothing(producer_id) ? nothing : applications_by_id[producer_id]
@@ -8784,7 +8768,7 @@ function _prepare_input_reference_types(model, consumer, input, selector,
         variants = isnothing(producer) ? ((nothing, nothing, nothing),) : _many_model_variant_types(producer)
         for (variant, output_types, element_types) in variants
             current = _many_current_source_ids(model, consumer, producer, variant,
-                selector, evidence_selector, source_selectors, distributed, input, source_var)
+                selector, source_selectors, distributed, input, source_var)
             missing_current = copy(current)
             for source_selector in source_selectors
                 matcher = _authored_selector_matcher(source_selector)
@@ -8804,15 +8788,13 @@ function _prepare_input_reference_types(model, consumer, input, selector,
             current_complete = !isempty(current) && isempty(missing_current)
             # The producer declaration chooses a prospective storage family;
             # actual transformed source references are still admitted by RT.
-            T = if isnothing(producer)
+            candidates = if isnothing(producer)
                 fallback
             else
-                _configured_status_value_type(model.status_conversion, source_var,
+                T = _configured_status_value_type(model.status_conversion, source_var,
                     getproperty(output_types, source_var), get(element_types, source_var, nothing))
-            end
-            candidates = isnothing(T) ? () : Base.uniontypes(T)
-            if isempty(candidates) || !all(isconcretetype, candidates)
-                candidates = fallback === Union{} ? () : (fallback,)
+                types = isnothing(T) || T === Union{} ? () : Base.uniontypes(T)
+                isempty(types) || !all(isconcretetype, types) ? fallback : types
             end
             # An abstract Required may leave the prospective family unknown.
             # Existing complete references remain valid evidence; no transform
@@ -8861,7 +8843,6 @@ Base.@nospecializeinfer function _compiled_model_input_plan(
     distributed_output_plans,
     local_output_names,
     variable_contracts_by_application,
-    birth_types,
 )
     # Selector and application values still determine the concrete final plan.
     @nospecialize application selector
@@ -8938,11 +8919,11 @@ Base.@nospecializeinfer function _compiled_model_input_plan(
         _selector_window(selector),
         _prepare_input_reference_types(model, application, input, selector,
             source_var, potential_source_application_ids,
-            applications_by_id, writer_applications, distributed_output_plans, birth_types),
+            applications_by_id, writer_applications, distributed_output_plans),
     )
 end
 
-function _prepare_authored_input_records!(plans, model, applications, distributed_output_plans, birth_types)
+function _prepare_authored_input_records!(plans, model, applications, distributed_output_plans)
     records = Any[]
     applications_by_id = Dict(application.id => application for application in applications)
     local_output_names = Dict(application.id => _model_output_names(application)
@@ -8973,7 +8954,7 @@ function _prepare_authored_input_records!(plans, model, applications, distribute
                     application, input, selector,
                     get(input_origins(application.spec), input, :model_spec),
                     applications_by_id, distributed_output_plans, local_output_names,
-                    variable_contracts_by_application, birth_types)
+                    variable_contracts_by_application)
             end
             push!(records, record)
             record isa CompiledModelInputPlan && push!(plans, record)
@@ -8993,7 +8974,7 @@ function _prepare_authored_input_records!(plans, model, applications, distribute
                     _compiled_model_input_plan(model, length(plans) + 1, writer_applications,
                         application, input, selector, :inferred_same_object,
                         applications_by_id, distributed_output_plans, local_output_names,
-                        variable_contracts_by_application, birth_types)
+                        variable_contracts_by_application)
                 end
                 push!(records, record)
                 record isa CompiledModelInputPlan && push!(plans, record)
@@ -9023,7 +9004,7 @@ function _resolve_model_input_plans(model, preparation::ScenarioPreparation,
         # recipes through the SAME pure factory, without replaying a hook.
         _prepare_authored_input_records!(CompiledModelInputPlan[], model,
             _project_authored_applications(preparation, applications),
-            distributed_output_plans, _frozen_birth_status_types(preparation.status_manifest))
+            distributed_output_plans)
     end
     plans = CompiledModelInputPlan[]
     for record in records

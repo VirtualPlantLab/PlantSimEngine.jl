@@ -123,10 +123,9 @@ PlantSimEngine API.
 Use `growth=true` when an application can create objects during the
 simulation, including its first step. Keep the growth rules, selectors
 and calls in the same `ModelSpec` declarations you use with `run!`.
-For an MTG organ with its own initial data,
-[declare its birth fields](@ref "Give future organs their own fields")
-on the status initializer. The growth model supplies the actual values and
-parent when it creates each organ.
+The growth model supplies the parent and initial values when it creates each
+organ. Model ports and the source cells present at preparation determine the
+storage types available to a new organ.
 
 ```julia
 const simulation = Compilation.prepare(make_model(); growth=true, outputs=:all)

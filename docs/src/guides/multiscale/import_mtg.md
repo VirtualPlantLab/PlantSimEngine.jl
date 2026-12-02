@@ -91,6 +91,10 @@ The original import callback runs when you construct the model. During
 growth, each new leaf uses the field types and numerical conversions
 prepared for its models. `source_node(model, young)` returns the live MTG
 node, and `object_id(model, node)` gives its simulation identifier.
+The values in `initial_status` initialize the organ once. If a geometry
+library later changes a dimension on the MTG, a model can read the updated
+dimension and publish it as an output on that organ. Other models can then
+read the live value through their usual input bindings.
 Use a key such as `tag` for field notes. The default MTG adapter uses
 `kind` and `species` to select model objects, and `name` for display.
 
@@ -108,36 +112,13 @@ when the prepared tree supports that column type. On a tree with only numeric
 columns, declare the symbol column first. To set only the simulation object's
 label, pass `kind=:expanding` directly to `add_organ!`.
 
-### Give future organs their own fields
-
-Suppose the initial plant has no flowers. When a flower appears, the growth
-model supplies its sex. Declare this field on the callable that imports the
-initial statuses so PSE can prepare its storage before the first flower exists.
-
-```@example future_flower
-using PlantSimEngine, MultiScaleTreeGraph
-
-struct PalmInitialStatus end
-(::PalmInitialStatus)(node) = nothing
-PlantSimEngine.birth_status_types(::PalmInitialStatus, objects) =
-    (Flower=(sex=Symbol,),)
-
-palm = Node(1, NodeMTG(:/, :Plant, 1, 0), NamedTuple())
-plant = CompositeModel(palm; status=PalmInitialStatus())
-flower = add_organ!(palm, plant, :+, :Flower, 1; initial_status=(sex=:female,))
-flower.sex
-```
-
-Use a finite union such as `Union{Int,Float64}` when new organs can supply
-either representation. If the organ names depend on plant parameters,
-read those parameters from the initialized plants in `objects` and return a
-dictionary keyed by their organ symbols. Each object exposes its `scale` and
-`status`. PSE reuses the declaration as the plant grows.
-
-A `from_status` input declared with `Required(Real)` can read a numeric cell.
-If a new organ falls in its selection, a text cell is rejected before that
-organ joins the tree. The same text field can belong to an organ outside that
-selection. A `Default` value supplies the input's starting value.
+A growth model can pass an `initial_status` value for a field read from a
+new organ. For example, a plant model with `masses=Required(Vector{Float64})`
+can read each new leaf's `mass` through
+`Many(scale=:Leaf, within=Subtree(), var=:mass, from_status=true)`.
+Use `initial_status=(mass=2.5,)` when adding a leaf. The reader supplies the
+storage type even when the plant starts without leaves. Use MTG `attributes`
+for annotations that no simulation model reads or writes.
 
 See [Growth within a time step](../../tutorials/growing_plant/part1_growth.md).
 

@@ -66,7 +66,6 @@ function _prospective_scale_references!(classes, recipe, name, application, M, I
             add!(variant.outputs)
         end
     end
-    isnothing(recipe.declared_fields) || add!(recipe.declared_fields)
     for family in recipe.raw_families
         index = findfirst(isequal(name), family.names)
         isnothing(index) || push!(classes, family.reference_types[index])
@@ -83,9 +82,7 @@ function _prospective_manifest_references(application, manifest, name, M, I, ids
     scale = application.target_matcher.scale
     classes = Set{DataType}()
     if isnothing(scale)
-        # An unrestricted selector also covers previously unseen scales. Their
-        # fallback has all authored permissions, while named recipes carry
-        # scale-specific declarations for initial data.
+        # Check previously unseen scales and every observed RAW family.
         _prospective_scale_references!(classes, manifest.all_routes, name, application, M, I, ids)
         for recipe in values(manifest.birth_recipes)
             _prospective_scale_references!(classes, recipe, name, application, M, I, ids)
