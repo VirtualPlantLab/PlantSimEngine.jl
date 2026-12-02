@@ -201,6 +201,13 @@ function _targeted_newborn_execution_target_type(
     return CompiledExecutionTarget{M,V,fieldtype(V, :temporal_inputs),BI,OT,OB,CB,EB,RC,I}
 end
 
+# The retention plan orders names globally. Execution stores local streams
+# first and distributed streams in destination declaration order.
+function _prepared_target_publication_names(target)
+    outputs = fieldtypes(fieldtype(target, :output_bindings))
+    return Tuple(sort!(Symbol[O.parameters[1] for O in outputs]; by=string))
+end
+
 # Incoming metadata can be abstract: callers inline these finite checks before
 # dispatching the typed factory, without a runtime generated-method fallback.
 @generated function _with_execution_target_type(f, ::ClosedExecutionCohortSchema{T},
@@ -210,6 +217,11 @@ end
     branches = Expr[]
     names = (:object_id, :model, :status_view, :bound_inputs,
         :output_targets, :call_bindings, :environment_binding)
+    publications = Dict{DataType,Set{Tuple}}()
+    for candidate in fieldtypes(T)
+        A = fieldtype(fieldtype(candidate, :context), :application)
+        push!(get!(Set{Tuple}, publications, A), _prepared_target_publication_names(candidate))
+    end
     for CanonicalTarget in fieldtypes(T)
         CanonicalTarget <: CompiledExecutionTarget || error("Closed target factory needs canonical execution-target schemas.")
         Target = iszero(N) ? CanonicalTarget : _targeted_newborn_execution_target_type(CanonicalTarget)
@@ -225,6 +237,13 @@ end
         checks = Expr[:(application isa $(fieldtype(Context, :application))),
             :(output_groups isa $Groups),
             :(_output_group_columns_match(output_groups::$Groups, $Views))]
+        # A temporal reader appearing after J0 can start or stop retention
+        # while the producer's model, view and environment stay identical.
+        if length(publications[fieldtype(Context, :application)]) > 1
+            retained_names = _prepared_target_publication_names(Target)
+            push!(checks, :(_prepared_retention_matches(owners.output_retention, application.id,
+                $(QuoteNode(retained_names)))))
+        end
         values = Expr[]
         for name in names
             value = if name === :status_view
@@ -268,6 +287,12 @@ end
         throw(ArgumentError("The real target fields are outside the prepared execution schema."))
     end
 end
+
+function _prepared_retention_matches(retention, application_id, expected)
+    variables = get(retention.retained_outputs_by_application, application_id, ())
+    return length(variables) == length(expected) && all(i -> variables[i] === expected[i], eachindex(expected))
+end
+_prepared_retention_matches(::Nothing, application_id, expected) = isempty(expected)
 
 # Validate the type-only application tree in the already validated call DAG's
 # bottom-up order. call_owners already maps callee -> callers; reuse the one
@@ -648,21 +673,26 @@ function _prepare_execution_batch_schemas(simulation::Simulation, schemas::Named
         simulation.performance)
 end
 
-_batch_output_publication(::OpenExecutionBatchSchema,retention,application) =
-    _compiled_output_publication(retention,application)
+@inline _with_batch_output_publication(f::F, ::OpenExecutionBatchSchema, retention, application) where {F} =
+    f(_compiled_output_publication(retention, application))
 
-@generated function _batch_output_publication(::PreparedExecutionBatchSchema{BT}, retention,
+# Use each admitted publication inside its concrete branch, before the result
+# of selecting among several tuple shapes can widen the publication type.
+@generated function _with_batch_output_publication(f::F, ::PreparedExecutionBatchSchema{BT}, retention,
     application::A,
-) where {BT,A}
+) where {F,BT,A}
     publications = unique(fieldtype(B,:output_publication) for B in _prepared_execution_batch_types(BT)
         if fieldtype(B,:application) === A)
     branches = Expr[]
     for O in publications
         V = fieldtype(O,:variables)
         isconcretetype(V) && V <: Tuple || error("Prepared publication variables need a fixed tuple schema.")
-        names = Expr(:tuple, [:(variables[$index]::$(fieldtype(V,index))) for index in 1:fieldcount(V)]...)
-        push!(branches, :(length(variables) == $(fieldcount(V)) &&
-            return $O($names,$(!iszero(fieldcount(V))))))
+        count = fieldcount(V)
+        names = Expr(:tuple, [:(variables[$index]::$(fieldtype(V,index))) for index in 1:count]...)
+        enabled = !iszero(count)
+        push!(branches, quote
+            length(variables) == $count && return f($O($names, $enabled))
+        end)
     end
     return quote
         variables = isnothing(retention) ? () :

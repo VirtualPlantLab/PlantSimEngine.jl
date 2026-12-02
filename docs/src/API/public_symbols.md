@@ -60,7 +60,7 @@ explains the functions and their requirements in detail.
 
 ## Compilation namespace
 
-- Preparing a fixed scenario for native compilation: `Compilation.prepare`.
+- Preparing a fixed or growing scenario for native compilation: `Compilation.prepare`.
 - Building a safe JuliaC executable: `Compilation.compile`.
 - Running and inspecting a prepared program: `continue!`, `step!`,
   `current_step`, and `final_state`.

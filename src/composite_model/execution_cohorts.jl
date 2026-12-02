@@ -38,8 +38,14 @@ end
     isequal(left.owner, right.owner) &&
     left.application_id === right.application_id && isequal(left.item, right.item)
 
-@inline function Base.hash(key::ExecutionCohortKey, seed::UInt)
-    owner = key.owner
+struct ExecutionCohortOwnerKey{O}
+    owner::O
+end
+
+@inline Base.isequal(left::ExecutionCohortOwnerKey, right::ExecutionCohortOwnerKey) =
+    isequal(left.owner, right.owner)
+
+@inline function _execution_owner_hash(owner, seed::UInt)
     if owner isa Tuple{Symbol,ObjectId,Symbol,Symbol}
         # A call's owner can contain several caller ID types. Hash the four
         # fields directly so a closed dictionary needs no tuple dispatch.
@@ -49,7 +55,22 @@ end
     else
         seed = hash(owner, seed)
     end
-    return hash(key.item, hash(key.application_id, seed))
+    return seed
+end
+
+@inline Base.hash(key::ExecutionCohortOwnerKey, seed::UInt) = _execution_owner_hash(key.owner, seed)
+@inline Base.hash(key::ExecutionCohortKey, seed::UInt) =
+    hash(key.item, hash(key.application_id, _execution_owner_hash(key.owner, seed)))
+
+@inline function _adjust_location_count!(counts::Dict{ExecutionCohortOwnerKey{O},Int}, owner, delta::Int) where {O}
+    key = ExecutionCohortOwnerKey{O}(owner)
+    count = get(counts, key, 0) + delta
+    if iszero(count)
+        delete!(counts, key)
+    else
+        counts[key] = count
+    end
+    return nothing
 end
 
 """Persistent payload storage with identity/owner types independent of target types.
@@ -61,11 +82,20 @@ schemas still own every concrete target/row witness.
 mutable struct ExecutionCohortStore{I<:ObjectId,O,CK,LK}
     cohorts::Dict{CK,AbstractExecutionCohort}
     locations::Dict{LK,ExecutionCohortLocation}
+    location_counts::Dict{ExecutionCohortOwnerKey{O},Int}
 
-    ExecutionCohortStore{I,O,CK,LK}(cohorts::Dict{CK,AbstractExecutionCohort},
-        locations::Dict{LK,ExecutionCohortLocation}) where {I<:ObjectId,O,CK,LK} =
-        new{I,O,CK,LK}(cohorts, locations)
+    function ExecutionCohortStore{I,O,CK,LK}(cohorts::Dict{CK,AbstractExecutionCohort},
+        locations::Dict{LK,ExecutionCohortLocation}) where {I<:ObjectId,O,CK,LK}
+        counts = Dict{ExecutionCohortOwnerKey{O},Int}()
+        for key in keys(locations)
+            _adjust_location_count!(counts, _execution_key_owner(key), 1)
+        end
+        return new{I,O,CK,LK}(cohorts, locations, counts)
+    end
 end
+
+@inline _owner_location_count(store::ExecutionCohortStore{I,O}, owner) where {I,O} =
+    get(store.location_counts, ExecutionCohortOwnerKey{O}(owner), 0)
 
 ExecutionCohortStore{I,O,CK,LK}() where {I<:ObjectId,O,CK,LK} =
     ExecutionCohortStore{I,O,CK,LK}(
@@ -210,12 +240,27 @@ end
 end
 
 @inline _with_execution_cohort_target(f, ::OpenExecutionCohortSchema, target) = f(target)
-@generated function _with_execution_cohort_target(f, ::ClosedExecutionCohortSchema{T}, target) where {T}
-    branches = [:(target isa $Target && return f(target)) for Target in fieldtypes(T)]
+@inline _with_built_execution_cohort_target(f, ::OpenExecutionCohortSchema, build, id, previous) =
+    f(build(id, previous))
+
+function _admit_execution_cohort_target(T, value)
+    branches = [:(target isa $Target && return f(target::$Target)) for Target in fieldtypes(T)]
     return quote
+        $(Expr(:meta, :inline))
+        target = $value
         $(branches...)
         throw(ArgumentError("The new execution payload is outside its prepared application schema."))
     end
+end
+
+@generated function _with_execution_cohort_target(f::F, ::ClosedExecutionCohortSchema{T}, value) where {F,T}
+    return _admit_execution_cohort_target(T, :value)
+end
+
+# A builder can return several concrete target types. Consume that result in
+# the same finite dispatch that stages it, even when inference widens the union.
+@generated function _with_built_execution_cohort_target(f::F, ::ClosedExecutionCohortSchema{T}, build::B, id, previous) where {F,T,B}
+    return _admit_execution_cohort_target(T, :(build(id, previous)))
 end
 
 _execution_cohort_types(::OpenExecutionCohortSchema, ::ExecutionCohortStore) =
@@ -309,7 +354,9 @@ function _store_execution_cohort_target!(
     else
         cohort.rows[slot] = _ExecutionCohortSlot{T}(target)
     end
+    previous_count = length(store.locations)
     store.locations[_execution_location_key(store, owner, cohort.application_id, object_id)] = ExecutionCohortLocation(cohort, slot)
+    length(store.locations) == previous_count || _adjust_location_count!(store.location_counts, owner, 1)
     return slot
 end
 
@@ -431,6 +478,7 @@ function remove_cohort_target!(store::ExecutionCohortStore, application_id::Symb
     return _with_execution_cohort_location(schema, store, location, owner, application_id, object_id) do admitted
         _clear_execution_cohort_row!(admitted.cohort, admitted.row)
         delete!(store.locations, key)
+        _adjust_location_count!(store.location_counts, owner, -1)
         return true
     end
 end

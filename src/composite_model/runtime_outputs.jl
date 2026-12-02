@@ -3759,7 +3759,15 @@ function _model_execution_batches(
         end
         return (batches=empty_batches,batches_constructed=0)
     end
-    publication = _batch_output_publication(batch_schema,output_retention,application)
+    return _with_batch_output_publication(batch_schema, output_retention, application) do publication
+        _model_execution_batches_with_publication(env_bindings, application, membership,
+            publication, previous_group, batch_schema)
+    end
+end
+
+function _model_execution_batches_with_publication(env_bindings, application, membership,
+    publication::CompiledOutputPublication, previous_group, batch_schema,
+)
     if _execution_batches_match_membership(env_bindings,application,membership,
         publication,previous_group,batch_schema)
         return (batches=previous_group.batches,batches_constructed=0)
@@ -3909,12 +3917,20 @@ end
     return append!(streams, (stream::S for stream in new_streams))
 end
 
+# Tuple map compares each pair at a concrete position. Mixed temporal Many
+# inputs still enter the transactional validation and extension below.
+@inline _unchanged_singular_execution_input(runtime, compiled) = runtime === compiled
+@inline function _unchanged_singular_execution_input(runtime::RuntimeTemporalInput, compiled)
+    return runtime.compiled === compiled && runtime.compiled.binding.multiplicity !== :many
+end
+
 function _model_execution_inputs_match(
     runtime_inputs::Tuple,
     compiled_inputs::Tuple,
     temporal_streams=nothing,
 )
     length(runtime_inputs) == length(compiled_inputs) || return false
+    all(map(_unchanged_singular_execution_input, runtime_inputs, compiled_inputs)) && return true
     additions = Tuple{Int,Vector{Any}}[]
     for index in eachindex(runtime_inputs)
         runtime_input = runtime_inputs[index]

@@ -96,20 +96,40 @@ function _call_retirement_current(schema::ClosedExecutionCohortSchema, batches, 
     return current
 end
 
+@inline _retirement_owner_matches(::OpenExecutionCohortSchema, owner, stored) = isequal(owner, stored)
+@inline _retirement_owner_matches(schema::ClosedExecutionCohortSchema, owner, stored) =
+    _execution_cohort_owner_matches(schema, stored, owner)
+
+# A matching key and a count of one prove that no second location belongs to
+# this owner, even when a partial selection or a retained view wrote the row.
+function _sole_retirement_location_is_current(store::ExecutionCohortStore{I,O}, owner, current, schema) where {I,O}
+    owner isa O || return false
+    length(current) == 1 && _owner_location_count(store, owner) == 1 || return false
+    application_id, object_id = only(current)
+    object_id isa I || return false
+    requested = _execution_location_key(store, owner, application_id, object_id)
+    stored = getkey(store.locations, requested, nothing)
+    isnothing(stored) && return false
+    _retirement_owner_matches(schema, owner, _execution_key_owner(stored)) || return false
+    # Equal ordinary keys can contain identities of different concrete types.
+    # Admit the identity actually stored, just as the exhaustive scan does.
+    return _with_execution_retirement_id(schema, _execution_key_item(stored)) do actual_id
+        (_execution_key_application(stored), actual_id) in current
+    end
+end
+
 function _retire_call_cohort_targets!(storage::RuntimeStorage, binding, batches;
     schema=OpenExecutionCohortSchema(), batch_schema=nothing)
     store = storage.cohorts
     owner = _execution_call_owner(binding)
     current = _call_retirement_current(schema, batches, batch_schema)
+    _sole_retirement_location_is_current(store, owner, current, schema) && return nothing
     obsolete = _call_retirement_obsolete(schema)
     for store_key in keys(store.locations)
         candidate_owner = _execution_key_owner(store_key)
         application_id = _execution_key_application(store_key)
         object_id = _execution_key_item(store_key)
-        # Preserve the original argument order for arbitrary ordinary owners.
-        matches = schema isa OpenExecutionCohortSchema ? isequal(owner, candidate_owner) :
-            _execution_cohort_owner_matches(schema, candidate_owner, owner)
-        matches || continue
+        _retirement_owner_matches(schema, owner, candidate_owner) || continue
         _with_execution_retirement_id(schema, object_id) do admitted_id
             key = (application_id, admitted_id)
             key in current || push!(obsolete, key)
@@ -146,7 +166,11 @@ function _retire_orphaned_call_cohorts!(store::ExecutionCohortStore{I}, bindings
         application_id, caller_id = owner
         return !(caller_id in removed_ids) && haskey(bindings_by_target, (application_id, caller_id))
     end
-    filter!(keep_entry, store.locations)
+    filter!(store.locations) do entry
+        keep_entry(entry) && return true
+        _adjust_location_count!(store.location_counts, _execution_key_owner(first(entry)), -1)
+        return false
+    end
     filter!(keep_entry, store.cohorts)
     return nothing
 end

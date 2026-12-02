@@ -213,6 +213,39 @@ end
 end
 
 
+@inline function _stage_refreshed_cohort_target!(staged, object_id, previous, accepted)
+    _check_execution_cohort_target(accepted, object_id)
+    accepted === previous || push!(staged, (object_id, accepted))
+    return nothing
+end
+
+@inline function _build_and_stage_cohort_target!(staged, schema, build_target::F,
+    store, location, owner, application_id, object_id) where {F}
+    _with_execution_cohort_location(schema, store, location, owner, application_id, object_id) do admitted
+        previous = isnothing(admitted) ? nothing : _execution_cohort_target(admitted)
+        _with_built_execution_cohort_target(schema, build_target, object_id, previous) do accepted
+            _stage_refreshed_cohort_target!(staged, object_id, previous, accepted)
+        end
+    end
+    return nothing
+end
+
+@inline _previous_execution_target(::Nothing) = nothing
+@inline _previous_execution_target(location::ExecutionCohortLocation) = _execution_cohort_target(location)
+
+# A one-family schema proves both old and replacement payload types. Keep the
+# builder outside the location continuation and specialize its two input cases.
+@inline function _build_and_stage_cohort_target!(staged, schema::ClosedExecutionCohortSchema{Tuple{T}},
+    build_target::F, store, location, owner, application_id, object_id) where {T,F}
+    previous = _with_execution_cohort_location(_previous_execution_target, schema, store,
+        location, owner, application_id, object_id)::Union{Nothing,T}
+    replacement = isnothing(previous) ? build_target(object_id, nothing) :
+                  build_target(object_id, previous::T)
+    replacement isa T || throw(ArgumentError("The new execution payload is outside its prepared application schema."))
+    return _stage_refreshed_cohort_target!(staged, object_id, previous, replacement::T)
+end
+
+
 """
     refresh_cohort_membership!(build_target, store, application_id, current_ids,
                                changed_ids; previous=nothing, owner=nothing)
@@ -275,15 +308,8 @@ function refresh_cohort_membership!(build_target::F, store::ExecutionCohortStore
             push!(removed_ids, object_id)
             continue
         end
-        previous_target = _with_execution_cohort_location(schema, store, location, owner, application_id, object_id) do admitted
-            return isnothing(admitted) ? nothing : _execution_cohort_target(admitted)
-        end
-        target = build_target(object_id, previous_target)
-        _with_execution_cohort_target(schema, target) do accepted
-            _check_execution_cohort_target(accepted, object_id)
-            accepted === previous_target || push!(staged_targets, (object_id, accepted))
-            return nothing
-        end
+        _build_and_stage_cohort_target!(staged_targets, schema, build_target, store,
+            location, owner, application_id, object_id)
     end
     if !isnothing(previous) && isnothing(changed_ids)
         current_index = firstindex(current_ids)

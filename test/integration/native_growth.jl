@@ -107,5 +107,10 @@ end
             @test PSESceneDependencyControl.main(args) == 0
             @test success(`$(scene.executable) $args`)
         end
+        for args in (["growth", "2", "3.5"], ["growth", "4", "5.25"])
+            host = PSESceneDependencyControl.prepare_growth()
+            @test PSESceneDependencyControl.growth_main(args, host) == 0
+            @test success(`$(scene.executable) $args`)
+        end
     end
 end

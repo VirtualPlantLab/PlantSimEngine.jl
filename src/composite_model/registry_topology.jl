@@ -1346,13 +1346,14 @@ their live model.
 object_id(model::CompositeModel, id::ObjectId) = _registered_object_id(model, id)
 
 function object_id(model::CompositeModel, object::Object)
-    registered = _model_object(model, object.id)
+    id = _index_object_id(model.registry.objects, object.id)
+    registered = _model_object(model, id)
     registered === object || throw(
         ArgumentError(
-            "Object `$(_object_id_text(object.id))` is not the Object instance registered by this model.",
+            "Object `$(_object_id_text(id))` is not the Object instance registered by this model.",
         ),
     )
-    return object.id
+    return id
 end
 
 function object_id(model::CompositeModel, status::Status)

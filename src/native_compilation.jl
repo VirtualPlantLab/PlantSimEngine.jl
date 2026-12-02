@@ -73,11 +73,13 @@ function _check_target(application, target)
 end
 
 """
-    prepare(model::CompositeModel; constants=Constants())
+    prepare(model::CompositeModel; constants=Constants(), growth=false, outputs=:none)
 
-Prepare private execution state for a standalone application. Call this from
-source at build time, with a fresh one-object model. The supported applications
-run every step and use scalar numeric statuses and immutable `isbits` model
+Prepare private execution state for a standalone application from a fresh
+`CompositeModel` at build time.
+
+By default, prepare one object with fixed topology. Its applications run
+every step and use scalar numeric statuses and immutable `isbits` model
 parameters and constants. Same-object live references and fixed environment
 rows use PSE's ordinary bindings. A scenario or an application can provide
 a single immutable bits-valued environment row, with optional field remapping.
@@ -88,8 +90,19 @@ scope.
 Advance the result with `continue!` or `step!`, and read it with `current_step`
 and `final_state`. Each call to `prepare` starts with a private copy of the
 model state.
+
+With `growth=true`, prepare a private `Simulation` at step zero. Its
+model and constants are copied together. The ordinary lifecycle and
+scheduler remain active. Preparation derives the
+execution types for future targets from the model's declarations. Pass
+`outputs` as for `run!`. Preparation reports an application whose future
+types it cannot determine before a kernel runs.
 """
-function prepare(model::PSE.CompositeModel; constants=PSE.Constants())
+function prepare(model::PSE.CompositeModel; constants=PSE.Constants(), growth::Bool=false, outputs=:none)
+    if growth
+        return PSE._prepare_growing_simulation(model; constants, outputs)
+    end
+    outputs === :none || throw(ArgumentError("Preparing retained outputs requires growth=true."))
     length(model.registry.objects) == 1 ||
         throw(ArgumentError("Compilation requires one object with fixed topology."))
     isempty(model.instances) && isnothing(model.source_adapter) ||

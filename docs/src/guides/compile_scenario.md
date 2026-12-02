@@ -1,10 +1,11 @@
-# Compile a fixed scenario with JuliaC
+# Compile a scenario with JuliaC
 
 PlantSimEngine can prepare a fixed one-object `CompositeModel` for a
 standalone executable. You choose the models and connections in the app's
 source code. The app can accept data at runtime, such as the number of
 simulation steps. The ordinary `run!` workflow supports the broader range
-of PlantSimEngine scenarios.
+of PlantSimEngine scenarios. For a plant that can grow new organs, see
+[Prepare a growing plant](@ref).
 
 ## Compare the two executions in Julia
 
@@ -96,7 +97,7 @@ entry point. Use the entry point to parse arguments, advance the program,
 and write the result. JuliaC loads the module during the build, so put the
 fixed scenario in `make_model()` and handle runtime data in the entry point.
 
-`Compilation.prepare` admits one ordinary object with at least one scheduled
+With its default arguments, `Compilation.prepare` admits one ordinary object with at least one scheduled
 application, and same-object scalar inputs and outputs. All scheduled
 applications run at every base step. Status values must be
 numeric bits values such as `Float32`, `Float64` or `Int`, and model and
@@ -117,13 +118,50 @@ inputs, hard calls, initializers, distributed or stream-only outputs,
 topology edits, or retained histories can run through the ordinary
 PlantSimEngine API.
 
-`Compilation.compile` takes an **application project**. A multi-object
-application can prepare a PSE `Simulation` at build time and advance it with
-the same `step!` or `continue!` as an ordinary run. For example, a growing
-plant also needs the types of the organs and model calls that can appear
-after the first step. The multi-object growth tests currently supply these
-types using internal preparation functions. Automatic preparation through
-the public API covers the fixed scenario described above.
+### Prepare a growing plant
+
+Use `growth=true` when an application can create objects during the
+simulation, including its first step. Keep the growth rules, selectors
+and calls in the same `ModelSpec` declarations you use with `run!`.
+For an MTG organ with its own initial data,
+[declare its birth fields](@ref "Give future organs their own fields")
+on the status initializer. The growth model supplies the actual values and
+parent when it creates each organ.
+
+```julia
+const simulation = Compilation.prepare(make_model(); growth=true, outputs=:all)
+```
+
+This returns a private `Simulation` at step zero. In the application's
+`@main`, call `continue!(simulation; steps)` or `step!(simulation)` as usual.
+Read an object's state with `final_state(simulation, id)` and its retained
+history through `outputs(simulation)`.
+
+The preparer uses the ID types of registered objects and IDs named in
+application selectors, the declared input and output types, and the possible
+callees for each application. For example, `on=Many(scale=:Leaf)` allows
+the initial plant to have zero leaves. The prepared simulation stores the
+types needed to attach the leaf model when a leaf appears. An application
+declared with `on=One(...)` requires exactly one target at preparation.
+Steps, organ counts and initial values can vary at runtime.
+If the declarations leave a type undetermined, preparation reports the
+application or input involved.
+For example, the preparer can derive a new leaf's scalar inputs from a
+declared source and its local outputs from the model's ports. A custom
+environment binding that chooses its handle type at runtime needs additional
+information. The current interface reports this case when preparing a family
+with no targets yet. A writer present at step zero can keep distributing
+outputs when a later reader requests the history of one of its local outputs.
+A distributed writer with no representative at step zero still requires
+application-specific preparation.
+
+For example, two parents may store the same field as `Float32` and
+`Float64`. A newborn leaf with a single live `One(Ancestor(...))` input
+can share either parent's reference, even if the initial plant has no
+leaves. If several scalar inputs can each change reference type, preparation
+requires examples of the possible combinations in the initial scene.
+Run the app's JuliaC safe build and compare its trajectories with ordinary
+Julia for the families your application creates.
 
 For a multi-object app that reads values from other organs, declare what the
 reader needs. For example, `ages=Required(Vector{Real})` with

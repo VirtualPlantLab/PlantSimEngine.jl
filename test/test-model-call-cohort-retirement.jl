@@ -55,6 +55,11 @@ function prefix(rows, count)
     return PSE.ExecutionCohortRows{eltype(rows)}(rows.store, rows.cohort, rows.indices[1:count])
 end
 
+function sole_current_location(store, binding, batches, schema)
+    current = PSE._call_retirement_current(schema, batches, nothing)
+    return PSE._sole_retirement_location_is_current(store, PSE._execution_call_owner(binding), current, schema)
+end
+
 @testset "caller identity remains independent from the callee schema" begin
     data = fixture()
     for calls in (data.left, data.right)
@@ -89,7 +94,17 @@ end
     @test eltype(PSE._call_retirement_obsolete(schema)) === Tuple{Symbol,ObjectId{Int}}
     before_right = copy(right.indices)
     right_location = PSE.cohort_location(runtime.cohorts, :leaf, second.object_id; owner=right_owner)
-    PSE._retire_call_cohort_targets!(runtime, data.left.binding, (batch(prefix(left, 1)),); schema)
+    selected = (batch(prefix(left, 1)),)
+    @test !sole_current_location(runtime.cohorts, data.left.binding, selected, schema)
+    PSE._retire_call_cohort_targets!(runtime, data.left.binding, selected; schema)
+    @test sole_current_location(runtime.cohorts, data.left.binding, selected, schema)
+    # A second application can own a position for the same object, outside this selection.
+    other_app = PSE.cohort_rows!(runtime.cohorts, :other_leaf, [first]; owner=left_owner)
+    @test !sole_current_location(runtime.cohorts, data.left.binding, selected, schema)
+    PSE._retire_call_cohort_targets!(runtime, data.left.binding, selected; schema)
+    @test_throws ArgumentError other_app[1]
+    @test sole_current_location(runtime.cohorts, data.left.binding, selected, schema)
+    PSE._retire_call_cohort_targets!(runtime, data.left.binding, selected; schema)
     @test left[1] === first
     @test_throws ArgumentError left[2]
     @test right.indices == before_right
@@ -156,6 +171,11 @@ Base.hash(owner::OwnerAlias, seed::UInt) = hash(owner.value, seed)
     @test PSE._check_execution_cohort_location(location, owner, :leaf, value.object_id) === nothing
     @test_throws ArgumentError PSE._with_execution_cohort_location(identity, schema_for(value),
         runtime.cohorts, location, owner, :leaf, value.object_id)
+    # The stored key has the alias as owner, despite also being found by the tuple.
+    selected = (batch(rows),)
+    @test sole_current_location(runtime.cohorts, data.left.binding, selected, PSE.OpenExecutionCohortSchema())
+    @test !sole_current_location(runtime.cohorts, data.left.binding, selected, schema_for(value))
+    PSE._retire_call_cohort_targets!(runtime, data.left.binding, selected)
     @test rows[1] === value
     PSE._retire_call_cohort_targets!(runtime, data.left.binding, ())
     @test isempty(runtime.cohorts.locations)
@@ -322,6 +342,7 @@ end
         for index in (store.locations, store.cohorts)
             @test call_owners(index) == owners((:first, :second))
         end
+        @test all(owner -> PSE._owner_location_count(store, owner) == 1, owners((:first, :second)))
         @test model_status(model, 1).leaf_visits == 4
         remove_object!(model, :first)
         external_refresh && PSE.Advanced.refresh_bindings!(model)
@@ -329,6 +350,8 @@ end
         for index in (store.locations, store.cohorts)
             @test call_owners(index) == owners((:second,))
         end
+        @test all(owner -> iszero(PSE._owner_location_count(store, owner)), owners((:first,)))
+        @test all(owner -> PSE._owner_location_count(store, owner) == 1, owners((:second,)))
         @test model_status(model, 1).leaf_visits == 6
         @test collect(outputs(simulation)[(:caller, ObjectId(:first), :caller_visits)]) == [(1.0, 1)]
     end

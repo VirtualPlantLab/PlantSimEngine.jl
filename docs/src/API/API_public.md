@@ -427,6 +427,9 @@ re-exported by PlantSimEngine.
 `Compilation.prepare(model; constants=Constants())` prepares the supported
 one-object subset of `CompositeModel`. Use `continue!`, `step!`,
 `current_step`, and `final_state` with the returned program.
+`Compilation.prepare(model; growth=true, outputs=:none)` prepares a private
+`Simulation` for supported growing scenarios at step zero. It uses each
+application's declarations to prepare its future targets.
 `Compilation.compile(app_project; destination, name="simulation")` builds
 and bundles a named Julia app when JuliaC is loaded. The
 [compilation guide](../guides/compile_scenario.md) shows both steps.
