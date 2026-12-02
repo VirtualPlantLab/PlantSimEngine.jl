@@ -7253,14 +7253,13 @@ end
 function _output_column_carrier_type(::Type{RT}) where {RT<:Tuple}
     references = fieldtypes(RT)
     R = Union{references...}
-    carriers = Type[RefVector{Any}]
+    if length(references) == 1 && R <: Base.RefValue && isconcretetype(eltype(R))
+        return RefVector{eltype(R)}
+    end
+    carriers = Type[RefVector{Any}, ObjectRefVector{Vector{R}}]
     for T in references
         T <: Base.RefValue && isconcretetype(eltype(T)) || continue
         push!(carriers, RefVector{eltype(T)})
-    end
-    if length(references) != 1 || !(only(references) <: Base.RefValue) ||
-       !isconcretetype(eltype(only(references)))
-        push!(carriers, ObjectRefVector{Vector{R}})
     end
     return Union{carriers...}
 end
@@ -7290,7 +7289,9 @@ _model_output_destination_columns(model::CompositeModel, plan, destination_ids) 
         _model_output_destination_column(model, destination_ids,
             Val{$(QuoteNode(name))}(), $(families[index]))
     ) for (index,name) in enumerate(NAMES)]...)
-    empty_columns = Expr(:tuple, [:(RefVector{Any}()) for _ in NAMES]...)
+    # A unique physical carrier stays the same when the first target appears.
+    empty_columns = Expr(:tuple, [:($(isconcretetype(T) ? T : RefVector{Any})())
+        for T in fieldtypes(C)]...)
     return quote
         isempty(destination_ids) && return $C($empty_columns)
         return $C($columns)

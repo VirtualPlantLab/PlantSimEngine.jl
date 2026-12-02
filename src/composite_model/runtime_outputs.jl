@@ -1868,6 +1868,10 @@ function _model_dependency_capacity(
     return _model_dependency_capacity(horizon)
 end
 
+_model_output_stream_type(retention, application_id, variable, T) =
+    _model_dependency_only_output(retention, application_id, variable) ?
+    TemporalDependencyBuffer{T} : Vector{Tuple{Float64,T}}
+
 function _model_new_output_stream(
     value::T,
     retention,
@@ -3497,8 +3501,15 @@ function _runtime_model_distributed_output_streams(
                 "`$(application.id)`, group `$(binding.group)`, and variable ",
                 "`$(variable)`.",
             )
-            typed_streams = _typed_temporal_source_streams(source_streams)
             references = getproperty(binding.columns, variable)
+            T = eltype(references)
+            typed_streams = if isempty(source_streams) && isconcretetype(T)
+                # Keep the retained stream family when there are no destinations yet.
+                Stream = _model_output_stream_type(output_retention, application.id, variable, T)
+                Stream[]
+            else
+                _typed_temporal_source_streams(source_streams)
+            end
             push!(
                 outputs,
                 RuntimeDistributedOutputStream{

@@ -214,6 +214,12 @@ environment binding that chooses its handle type at runtime needs additional
 information. The current interface reports this case when preparing a family
 with no targets yet. A writer present at step zero can keep distributing
 outputs when a later reader requests the history of one of its local outputs.
+A scene-wide light model can also start with zero leaves. Select the fixed
+scene with `on=One(id=:scene)` and declare its leaf flux with
+`Distributed(Default(0.0))` and `OutputTo(Many(SceneScope(); scale=:Leaf))`.
+When every destination uses a `Float64` cell for that flux, the first leaf
+receives its value at the next execution of the light model. A request for
+the flux history records that first sample.
 A distributed writer with no representative at step zero still requires
 application-specific preparation.
 

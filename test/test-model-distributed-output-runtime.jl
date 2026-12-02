@@ -366,7 +366,7 @@ end
         :distributed_runtime_writer,
         ObjectId(:scene),
     )
-    @test populated_writer_target !== empty_writer_target
+    @test populated_writer_target === empty_writer_target
     @test length(only(
         output for output in populated_writer_target.output_bindings
         if output isa PlantSimEngine.RuntimeDistributedOutputStream
@@ -1582,4 +1582,31 @@ end
     @test only(sim.compiled.input_bindings).carrier === PlantSimEngine.refvalue(model_status(model, :gate), :permit)
     @test model_status(model, leaf_id).integrated_total === 7.0
     @test outputs(sim)[(:writer, leaf_id, :incident_par)] == [(1.0, 101.0)]
+end
+
+@testset "Prepared homogeneous output keeps its column when the first target appears" begin
+    request = OutputRequest(Many(scale=:Leaf), :incident_par; name=:leaf_par, application=:writer)
+    for policy in (:none, :all, request)
+        model = CompositeModel(Object(:scene; scale=:Scene);
+            applications=(ModelSpec(DistributedRuntimeStatefulWriterModel();
+                name=:writer, on=One(id=:scene),
+                outputs_to=(OutputTo(Many(SceneScope(); scale=:Leaf)),)),))
+        sim = Compilation.prepare(model; growth=true, outputs=policy)
+        group() = only(sim.compiled.distributed_outputs.bindings)
+        @test group().columns.incident_par isa PlantSimEngine.RefVector{Float64}
+        @test isempty(group().columns.incident_par)
+
+        register_object!(runtime_model(sim), Object(:leaf; scale=:Leaf, parent=:scene))
+        step!(sim)
+        column = group().columns.incident_par
+        status = model_status(sim, :leaf)
+        @test column isa PlantSimEngine.RefVector{Float64}
+        @test only(parent(column)) === PlantSimEngine.refvalue(status, :incident_par)
+        @test status.incident_par === 101.0
+        if policy !== :none
+            @test outputs(sim)[(:writer, ObjectId(:leaf), :incident_par)] == [(1.0, 101.0)]
+        else
+            @test isempty(outputs(sim))
+        end
+    end
 end

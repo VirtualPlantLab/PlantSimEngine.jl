@@ -101,10 +101,6 @@ function _prospective_manifest_reference(application, manifest, name, M, I, ids)
     _prospective_batch_error(application, "port `$name` admits $classes without an exact joint reference family")
 end
 
-_prospective_stream_type(retention, application_id, variable, T) =
-    _model_dependency_only_output(retention, application_id, variable) ?
-    TemporalDependencyBuffer{T} : Vector{Tuple{Float64,T}}
-
 function _prospective_output_types(simulation, application, publication, references)
     types = DataType[]
     for name in publication.variables
@@ -113,7 +109,7 @@ function _prospective_output_types(simulation, application, publication, referen
         T = eltype(R)
         isconcretetype(T) || _prospective_batch_error(application,
             "retained output `$name` has open sample type $T")
-        stream = _prospective_stream_type(simulation.output_retention, application.id, name, T)
+        stream = _model_output_stream_type(simulation.output_retention, application.id, name, T)
         push!(types, RuntimeOutputStream{name,stream,R})
     end
     return Tuple{types...}
