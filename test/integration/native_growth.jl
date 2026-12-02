@@ -20,6 +20,14 @@ Base.include(@__MODULE__, joinpath(_producer_growth_app, "src", "PSEThirtyProduc
 const _scene_dependency_app = stage_native_fixture(joinpath(_growth_root,
     "test", "integration", "fixtures", "scene_dependencies"))
 Base.include(@__MODULE__, joinpath(_scene_dependency_app, "src", "PSESceneDependencyControl.jl"))
+const _leaf_width_app = stage_native_fixture(joinpath(_growth_root, "examples", "compiled_leaf_growth"))
+# Resolve the example's direct MTG dependency even in a PSE/JuliaC-only build environment.
+pushfirst!(LOAD_PATH, _leaf_width_app)
+try
+    Base.include(@__MODULE__, joinpath(_leaf_width_app, "src", "PSELeafGrowth.jl"))
+finally
+    popfirst!(LOAD_PATH)
+end
 
 function _split_neighbour_report(words)
     length(words) >= 8 || error("Incomplete native neighbour report.")
@@ -111,6 +119,29 @@ end
             host = PSESceneDependencyControl.prepare_growth()
             @test PSESceneDependencyControl.growth_main(args, host) == 0
             @test success(`$(scene.executable) $args`)
+        end
+    end
+end
+
+@testset "A growing leaf publishes its width in Julia and JuliaC" begin
+    mktempdir() do directory
+        bundle = Compilation.compile(_leaf_width_app; destination=joinpath(directory, "bundle"), name="leaf-growth")
+        for (day, width) in ((2, 1.5), (4, 7.25))
+            model = PSELeafGrowth.make_model()
+            bud = model_status(model, 1).bud
+            bud.emergence_day = day
+            bud.initial_width_mm = width
+            simulation = run!(model; steps=day-1, outputs=:all)
+            @test isempty(object_ids(model; scale=:Leaf))
+            continue!(simulation; steps=3)
+            leaf = only(object_ids(model; scale=:Leaf))
+            expanded = outputs(simulation)[(:expansion, leaf, :width_mm)]
+            observed = outputs(simulation)[(:observation, leaf, :observed_mm)]
+            @test expanded == observed
+            @test last.(observed) == [width, width + 0.5, width + 1]
+            @test model_status(simulation, leaf).width_mm == width + 1
+            expected = join(string(time, ',', value, ',', value, '\n') for (time, value) in observed)
+            @test read(`$(bundle.executable) $day $width`, String) == expected
         end
     end
 end

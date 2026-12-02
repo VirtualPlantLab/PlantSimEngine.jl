@@ -136,6 +136,69 @@ This returns a private `Simulation` at step zero. In the application's
 Read an object's state with `final_state(simulation, id)` and its retained
 history through `outputs(simulation)`.
 
+#### From a bud to a measured leaf
+
+The runnable app in `examples/compiled_leaf_growth/src/PSELeafGrowth.jl`
+starts with one plant in an MTG and no leaves. Its three applications use
+the public `ModelSpec` and `CompositeModel` constructors.
+
+| Application | Runs on | Reads | Writes or calls |
+|---|---|---|---|
+| Emergence | Plant | Its own `Bud` | Advances `plant_day` and creates a leaf with its birth day and width |
+| Expansion | Leaf | Its birth day and the parent plant's day | Grows `width_mm` and calls the observation model on the same leaf |
+| Observation | Leaf | The live `width_mm` on that leaf | Publishes `observed_mm` |
+
+The architecture model keeps the bud's opening date and state on its plant.
+At emergence it calls `add_organ!(source_node(context), context, :/, :Leaf, 2;
+initial_status=(born_on=status.plant_day, width_mm=bud.initial_width_mm))`.
+PlantSimEngine registers the leaf and binds its models. The input and output
+declarations supply the concrete types. The two width ports share a
+`VariableContract` in millimetres. The expansion model owns the leaf's
+width and updates the same cell on later days. Its `run_call!` publishes
+the reader's measurement after each update.
+
+To adapt the example, assemble the growth model, its possible consumers and
+their calls before constructing the `CompositeModel`. A plant can carry its
+own event queue or bud state. Expose a quantity on the plant or organ where
+another model needs to read it. For example, several leaves can share
+their parent's clock while each leaf retains its own width.
+
+Instantiate `examples/compiled_leaf_growth` with Julia 1.13 and
+MultiScaleTreeGraph 0.16.1 or later in the 0.16 series. In Julia with that
+project active, obtain the reader's history from an ordinary simulation.
+
+```julia
+using PSELeafGrowth, PlantSimEngine
+sim = run!(PSELeafGrowth.make_model(); steps=4, outputs=:all)
+last.(outputs(sim)[(:observation, ObjectId(2), :observed_mm)]) # [1.5, 2.0, 2.5]
+```
+
+In the JuliaC build environment from above, build the executable.
+
+```julia
+bundle = Compilation.compile(abspath("examples", "compiled_leaf_growth");
+    destination=abspath("compiled-leaf-growth"), name="leaf-growth")
+```
+
+Run the same executable with two birth days and initial widths. Each line
+gives the simulation time, the width in millimetres and the reader's measurement.
+
+```console
+$ ./compiled-leaf-growth/bin/leaf-growth 2 1.5
+2.0,1.5,1.5
+3.0,2.0,2.0
+4.0,2.5,2.5
+$ ./compiled-leaf-growth/bin/leaf-growth 4 7.25
+4.0,7.25,7.25
+5.0,7.75,7.75
+6.0,8.25,8.25
+```
+
+The birth day and width are read at launch. The organ scale, port types,
+units and possible call target are known when JuliaC builds the executable.
+
+#### Types available during growth
+
 The preparer uses the ID types of registered objects and IDs named in
 application selectors, the declared input and output types, and the possible
 callees for each application. For example, `on=Many(scale=:Leaf)` allows
