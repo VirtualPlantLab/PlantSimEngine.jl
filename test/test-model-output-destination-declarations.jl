@@ -137,6 +137,29 @@ end
     @test writer.output_groups == [:output_1]
 end
 
+@testset "each output destination plan retains its binding type with no rows" begin
+    publisher = OutputDestinationProbeModel((flux=Distributed(Default(0.0)), count=Distributed(Default(0))))
+    leaves = Many(scale=:Leaf)
+    model = CompositeModel(Object(:scene; scale=:Scene), Object(:leaf; scale=:Leaf);
+        applications=(ModelSpec(publisher; name=:mixed, on=One(id=:scene),
+            outputs_to=(OutputTo(leaves; vars=(:flux,)), OutputTo(leaves; vars=(:count,)))),))
+    compiled = Advanced.refresh_bindings!(model)
+    bindings = compiled.distributed_outputs.bindings
+    @test length(bindings) == 2
+    @test typeof(bindings[1]) !== typeof(bindings[2])
+    for binding in bindings
+        staged = empty(bindings)
+        plan = binding.plan
+        membership = Dict(plan.slot => [(binding.execution_object_id, copy(binding.destination_ids))])
+        rows = PlantSimEngine._model_output_plan_binding_rows(plan, model, membership, staged)
+        @test only(rows) === only(staged)
+        @test eltype(rows) === typeof(binding)
+        empty!(membership[plan.slot])
+        rows = PlantSimEngine._model_output_plan_binding_rows(plan, model, membership, staged)
+        @test isempty(rows) && eltype(rows) === typeof(binding)
+    end
+end
+
 @testset "output destination initialization is atomic" begin
     scene = CompositeModel(
         Object(:scene; scale=:Scene),

@@ -7323,9 +7323,15 @@ end
 
 function _model_output_plan_binding_rows(plan, model, resolved_by_plan, bindings)
     membership = get!(valtype(resolved_by_plan), resolved_by_plan, plan.slot)
-    return [_append_model_output_destination_binding!(
-        plan, model, execution_object_id, destination_ids, bindings,
-    ) for (execution_object_id, destination_ids) in membership]
+    # The shared vector spans all plans. Rows here belong to this plan alone.
+    row_type = typeintersect(eltype(bindings), CompiledModelOutputDestinationBinding{typeof(plan)})
+    rows = Vector{row_type}(undef, length(membership))
+    for (slot, (execution_object_id, destination_ids)) in pairs(membership)
+        rows[slot] = _append_model_output_destination_binding!(
+            plan, model, execution_object_id, destination_ids, bindings,
+        )
+    end
+    return rows
 end
 
 # The tuple follows authored groups; only the vectors' lengths depend on organs.
