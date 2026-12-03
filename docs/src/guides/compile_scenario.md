@@ -158,10 +158,12 @@ width and updates the same cell on later days. Its `run_call!` publishes
 the reader's measurement after each update.
 
 To adapt the example, assemble the growth model, its possible consumers and
-their calls before constructing the `CompositeModel`. A plant can carry its
-own event queue or bud state. Expose a quantity on the plant or organ where
-another model needs to read it. For example, several leaves can share
-their parent's clock while each leaf retains its own width.
+their calls before constructing the `CompositeModel`. In a stand, give each
+plant its own `Bud` or event queue. Only the emergence model reads that state.
+The leaves share their parent's clock and each leaf retains its own width.
+An architecture model can keep branch geometry and botanical annotations in
+the MTG. When another model needs a changing quantity, publish it through an
+output on the plant or organ where the consumer reads it.
 
 Instantiate `examples/compiled_leaf_growth` with Julia 1.13 and
 MultiScaleTreeGraph 0.16.1 or later in the 0.16 series. In Julia with that
@@ -200,7 +202,7 @@ units and possible call target are known when JuliaC builds the executable.
 #### Types available during growth
 
 The preparer uses the ID types of registered objects and IDs named in
-application selectors, the declared input and output types, and the possible
+`ModelSpec(...; on=...)`, the declared input and output types, and the possible
 callees for each application. For example, `on=Many(scale=:Leaf)` allows
 the initial plant to have zero leaves. The prepared simulation stores the
 types needed to attach the leaf model when a leaf appears. An application
