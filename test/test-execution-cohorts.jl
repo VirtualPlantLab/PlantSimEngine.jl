@@ -137,3 +137,34 @@ end
     @test rows[2] === last
     @test isnothing(changed_rows.cohort[1])
 end
+
+@testset "Appending a prepared target validates the row before writing" begin
+    store = PlantSimEngine.ExecutionCohortStore()
+    first = ExecutionCohortTestTarget(ObjectId(1), Status(value=1.0))
+    second = ExecutionCohortTestTarget(ObjectId(2), Status(value=2.0))
+    replacement = ExecutionCohortTestTarget(second.object_id, Status(value=9.0))
+    owner = (:plant, first.object_id, :growth_call, :manual)
+    rows = PlantSimEngine.cohort_rows!(store, :growth, [first, second]; owner)
+    first_location = PlantSimEngine.cohort_location(store, :growth, first.object_id; owner)
+    second_location = PlantSimEngine.cohort_location(store, :growth, second.object_id; owner)
+    key = PlantSimEngine._execution_location_key(store, owner, :growth, second.object_id)
+    indices = copy(rows.indices)
+
+    store.locations[key] = first_location
+    @test_throws ArgumentError PlantSimEngine._append_execution_cohort_target!(rows, replacement)
+    @test rows.indices == indices
+    @test rows[1] === first && rows[2] === second
+
+    rows.cohort.indices[second.object_id] = first_location.row
+    @test_throws ArgumentError PlantSimEngine._append_execution_cohort_target!(rows, replacement)
+    @test rows.indices == indices
+    @test rows[1] === first && rows[2] === second
+
+    rows.cohort.indices[second.object_id] = second_location.row
+    store.locations[key] = second_location
+    @test PlantSimEngine.remove_cohort_target!(store, :growth, second.object_id; owner)
+    @test isnothing(PlantSimEngine.cohort_location(store, :growth, second.object_id; owner))
+    PlantSimEngine._append_execution_cohort_target!(rows, replacement)
+    @test rows.indices[end] == second_location.row
+    @test rows[end] === replacement
+end

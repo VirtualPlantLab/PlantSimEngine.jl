@@ -350,7 +350,7 @@ function refresh_cohort_membership!(build_target::F, store::ExecutionCohortStore
             cohort = _execution_cohort(store, owner, application_id, typeof(accepted))
             old_location = cohort_location(store, application_id, object_id; owner)
             return _with_execution_cohort_location(schema, store, old_location, owner, application_id, object_id) do admitted
-                slot = _store_execution_cohort_target!(store, cohort, accepted, admitted)
+                slot = _store_admitted_execution_cohort_target!(store, cohort, accepted, admitted)
                 isnothing(previous) && return false
                 location = ExecutionCohortLocation(cohort, slot)
                 found, position = if isempty(membership.object_ids) ||

@@ -333,17 +333,17 @@ function _store_execution_cohort_target!(store::ExecutionCohortStore, cohort::Ex
     previous = cohort_location(store, cohort.application_id, object_id; owner)
     return _with_execution_cohort_location(OpenExecutionCohortSchema(), store, previous,
         owner, cohort.application_id, object_id) do location
-        _store_execution_cohort_target!(store, cohort, target, location)
+        _store_admitted_execution_cohort_target!(store, cohort, target, location)
     end
 end
 
-function _store_execution_cohort_target!(
+# Clear only a previous location admitted for this owner, application and identity.
+function _store_admitted_execution_cohort_target!(
     store::ExecutionCohortStore, cohort::ExecutionCohort{T}, target::T, previous,
 ) where {T}
     object_id = _execution_store_object_id(store, target.object_id)
     owner = _execution_store_owner(store, cohort.owner)
     if !isnothing(previous)
-        _check_execution_cohort_location(previous, owner, cohort.application_id, object_id)
         previous.cohort === cohort || _clear_execution_cohort_row!(previous.cohort, previous.row)
     end
     slot = get(cohort.indices, object_id, 0)
@@ -364,22 +364,32 @@ end
 # Prove that before writing either payloads or membership. General replacement
 # is handled by refresh_cohort_membership!, with the whole application witness.
 function _check_execution_cohort_append(rows::ExecutionCohortRows{T}, target::T) where {T}
-    location = cohort_location(rows.store, rows.cohort.application_id, target.object_id; owner=rows.cohort.owner)
-    isnothing(location) && return nothing
-    location.cohort === rows.cohort || throw(ArgumentError(
-        "Appending an execution batch cannot replace another payload family; reconcile its application membership first.",
-    ))
+    cohort = rows.cohort
+    object_id = target.object_id
+    slot = get(cohort.indices, object_id, 0)
+    location = cohort_location(rows.store, cohort.application_id, object_id; owner=cohort.owner)
+    if !isnothing(location)
+        location.cohort === cohort || throw(ArgumentError(
+            "Appending an execution batch cannot replace another payload family; reconcile its application membership first.",
+        ))
+        location.row == slot || throw(ArgumentError("The execution location belongs to another owner, application or object."))
+    elseif iszero(slot)
+        return nothing
+    end
+    checkbounds(Bool, cohort.rows, slot) || throw(ArgumentError("Invalid execution cohort row."))
+    stored = cohort[slot]
+    if isnothing(stored)
+        isnothing(location) || throw(ArgumentError("A registered execution cohort row is empty."))
+    else
+        stored.object_id == object_id || throw(ArgumentError("The execution cohort row belongs to another object."))
+    end
     return nothing
 end
 _check_execution_cohort_append(rows::AbstractVector, target) = nothing
 function _append_execution_cohort_target!(rows::ExecutionCohortRows{T}, target::T) where {T}
     _check_execution_cohort_append(rows, target)
-    # The old row is absent or in this exact concrete cohort; no erased cohort
-    # clear remains reachable from the admitted pure-addition operation.
-    object_id = target.object_id
-    slot = get(rows.cohort.indices, object_id, 0)
-    previous = iszero(slot) ? nothing : ExecutionCohortLocation(rows.cohort, slot)
-    push!(rows.indices, _store_execution_cohort_target!(rows.store, rows.cohort, target, previous))
+    # Any registered target is already in this cohort, so no previous family needs clearing.
+    push!(rows.indices, _store_admitted_execution_cohort_target!(rows.store, rows.cohort, target, nothing))
     return rows
 end
 _append_execution_cohort_target!(rows::AbstractVector, target) = push!(rows, target)
