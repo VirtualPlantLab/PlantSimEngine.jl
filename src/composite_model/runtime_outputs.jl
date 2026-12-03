@@ -6529,8 +6529,7 @@ function _selected_topology_call_targets(resolved_binding, cached_targets, conte
         matching_applications = _matching_callee_applications(
             compiled.applications_by_object,
             object_id,
-            resolved_binding.process,
-            resolved_binding.application,
+            resolved_binding.plan,
         )
         if isempty(matching_applications)
             push!(unresolved_ids, object_id)

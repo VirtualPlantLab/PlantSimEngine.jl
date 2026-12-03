@@ -4343,8 +4343,7 @@ function _append_added_many_call_targets!(
         for application_id in _matching_callee_applications(
             applications_by_object,
             object_id,
-            binding.process,
-            binding.application,
+            binding.plan,
         )
             application_id in binding.callee_application_ids ||
                 push!(binding.callee_application_ids, application_id)
@@ -9846,7 +9845,8 @@ function _foreach_object_application(f::F, compiled::CompiledCompositeModel, obj
     return nothing
 end
 
-function _matching_callee_applications(applications, object_id::ObjectId, proc, application_name_filter)
+function _matching_callee_applications(applications, object_id::ObjectId, call_plan::CompiledModelCallPlan)
+    proc, application_name_filter = call_plan.process, call_plan.application
     matches = Symbol[]
     for entry in get(applications, object_id, ())
         application = entry::CompiledModelApplication
@@ -9889,8 +9889,7 @@ function _resolved_compiled_call_membership(
             _matching_callee_applications(
                 compiled.applications_by_object,
                 object_id,
-                binding.process,
-                binding.application,
+                binding.plan,
             ),
         )
     end
@@ -9959,7 +9958,6 @@ function _compile_call_plan_binding!(
     call_sym = plan.call
     selector = plan.selector
     proc = plan.process
-    app_name = plan.application
     mode = _compiled_call_mode(plan)
     callee_object_ids, callee_application_ids = if mode === :initializer
         # Initializers never cache or track pre-existing target objects.
@@ -9983,8 +9981,7 @@ function _compile_call_plan_binding!(
                 _matching_callee_applications(
                     application_objects,
                     object_id,
-                    proc,
-                    app_name,
+                    plan,
                 ),
             )
         end
