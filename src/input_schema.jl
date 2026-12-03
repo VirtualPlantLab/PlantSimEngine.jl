@@ -42,10 +42,26 @@ end
 _private_initial_value(value) = deepcopy(value)
 _private_initial_value(value::BitArray) = copy(value)
 
+# A table of built-in values and PSE identities can contain interned symbols
+# while still having no element that needs duplication. Leave application-owned
+# types to their own deepcopy methods.
+Base.@assume_effects :foldable function _shallow_status_record_field(T)
+    isconcretetype(T) || return false
+    T === Symbol && return true
+    T === Nothing && return true
+    if T <: Union{Tuple,NamedTuple,ObjectId}
+        return all(_shallow_status_record_field, fieldtypes(T))
+    end
+    return isprimitivetype(T) && parentmodule(T) === Core
+end
+
 function _private_initial_value(value::Array{T}) where {T}
     # Bits values and interned symbols keep their identities under deepcopy.
     # Other element types may provide a custom deepcopy for the whole array.
-    return isbitstype(T) || T === Symbol ? copy(value) : deepcopy(value)
+    if isbitstype(T) || T === Symbol || (T <: NamedTuple && _shallow_status_record_field(T))
+        return copy(value)
+    end
+    return deepcopy(value)
 end
 
 @noinline function _invalid_input_schema_error(model, schema)

@@ -46,6 +46,12 @@ end
 Base.deepcopy_internal(values::Vector{ModelOwnedDefaultCell}, ::IdDict) =
     [ModelOwnedDefaultCell(cell.value + 1) for cell in values]
 
+struct StatusRecordLabel
+    symbol::Symbol
+end
+Base.deepcopy_internal(values::Vector{@NamedTuple{label::StatusRecordLabel}}, ::IdDict) =
+    [(label=StatusRecordLabel(:copied),) for _ in values]
+
 @testset "private array defaults retain symbols, bits and independent mutable graphs" begin
     function prepared_defaults(value)
         model = CompositeModel(
@@ -81,6 +87,17 @@ Base.deepcopy_internal(values::Vector{ModelOwnedDefaultCell}, ::IdDict) =
     owned = [ModelOwnedDefaultCell(2)]
     copied_owned = PlantSimEngine._private_initial_value(owned)
     @test only(copied_owned).value == 3 && only(owned).value == 2
+
+    observation = (id=ObjectId((1, :Leaf, 42)), position=(0f0, -0f0), value=NaN)
+    records = [observation, observation]
+    copied_records = PlantSimEngine._private_initial_value(records)
+    @test isequal(copied_records, records)
+    pop!(copied_records)
+    @test length(records) == 2
+    custom = [(label=StatusRecordLabel(:source),)]
+    @test only(PlantSimEngine._private_initial_value(custom)).label.symbol === :copied
+    nested_cell = [(cell=ModelOwnedDefaultCell(1),)]
+    @test only(PlantSimEngine._private_initial_value(nested_cell)).cell !== only(nested_cell).cell
 
     shared = Float32[1, 2]
     nested = [shared, shared]
