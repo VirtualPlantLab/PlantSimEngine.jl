@@ -131,6 +131,45 @@ end
     @test simulation.output_requests[:chosen_leaf].targets[ObjectId(:first_leaf)] === original_target
 end
 
+@testset "Growing output requests preserve mixed organ identities" begin
+    scene = ObjectId((1, :Scene, 0))
+    plant = ObjectId(1)
+    first_leaf = ObjectId((1, :Leaf, 1))
+    for prepared in (false, true)
+        model = CompositeModel(Object(scene; scale=:Scene), Object(plant; parent=scene, scale=:Plant);
+            applications=(
+                ModelSpec(Counter(); name=:plant_clock, on=One(id=plant)),
+                ModelSpec(Counter(); name=:leaf_clock, on=Many(scale=:Leaf)),
+            ))
+        requests = [
+            OutputRequest(One(id=plant), :counter; application=:plant_clock, name=:plant_age),
+            OutputRequest(OptionalOne(scale=:Leaf), :counter; application=:leaf_clock, name=:leaf_age),
+        ]
+        simulation = prepared ? Compilation.prepare(model; growth=true, outputs=requests) :
+            run!(model; steps=0, outputs=requests)
+        step!(simulation)
+        register_object!(runtime_model(simulation), Object(first_leaf; parent=plant, scale=:Leaf))
+        continue!(simulation; steps=2)
+        @test outputs(simulation)[(:plant_clock, plant, :counter)] == [(1.0, 1), (2.0, 2), (3.0, 3)]
+        @test outputs(simulation)[(:leaf_clock, first_leaf, :counter)] == [(2.0, 1), (3.0, 2)]
+
+        register_object!(runtime_model(simulation), Object(2; parent=plant, scale=:Leaf))
+        failure = try
+            continue!(simulation; steps=0)
+            nothing
+        catch err
+            err
+        end
+        @test failure isa ErrorException
+        if failure isa ErrorException
+            @test occursin("Output request `leaf_age` expected at most one current object", failure.msg)
+            @test occursin("got [2, (1, Symbol(\"Leaf\"), 1)].", failure.msg) ||
+                occursin("got [(1, Symbol(\"Leaf\"), 1), 2].", failure.msg)
+        end
+        @test Set(keys(simulation.output_requests[:leaf_age].targets)) == Set((first_leaf,))
+    end
+end
+
 function request_publishers_model()
     return CompositeModel(Object(:first; scale=:Leaf), Object(:second; scale=:Leaf);
         applications=(

@@ -7952,6 +7952,14 @@ function _with_output_request_initial(operation::F, record, compiled, applicatio
         compiled, application, object_id, record.request.var, record, action, args...)
 end
 
+# A registry may admit several concrete ID types. Select the ID once before
+# forwarding that same ID both to the source reference and to its membership.
+function _insert_new_output_request_target!(record, compiled, application, id::I, start_time) where {I<:ObjectId}
+    return Base.@inline _with_output_request_initial(_insert_output_request_target!,
+        record, compiled, application, id, record.targets, id,
+        _model_object(compiled.model, id).scale, start_time)
+end
+
 function _compile_output_request(model, compiled, request)
     matcher = _compile_selector_matcher(model, request.selector)
     application_id = _model_request_application_id(model, compiled, request)
@@ -7997,15 +8005,12 @@ function _compile_output_request_targets(model, compiled, request, matcher, appl
     I = keytype(typeof(model.registry.objects))
     types = _output_request_types(model, application, request.var)
     record = _output_request_record(request, matcher, application.id, I, types)
-    targets = record.targets
     owned_ids = Set{I}(_index_object_id(model.registry.objects, id)
         for id in _model_output_object_ids(compiled, application, request.var))
     for raw_id in _resolve_object_ids(model, request.selector, matcher; context=request.context)
         object_id = _index_object_id(model.registry.objects, raw_id)
         object_id in owned_ids || continue
-        _with_output_request_initial(_insert_output_request_target!,
-            record, compiled, application, object_id, targets, object_id,
-            _model_object(model, object_id).scale, 0.0)
+        _insert_new_output_request_target!(record, compiled, application, object_id, 0.0)
     end
     return record
 end
@@ -8111,9 +8116,12 @@ function _refresh_output_request_for_application!(application, record, simulatio
         ancestors = Any[]
         print(io, "Output request `", String(request.name), "` expected at most one current object for selector `")
         _print_selector_diagnostic(io, request.selector, ancestors)
-        print(io, "`, got ")
-        _print_selector_diagnostic(io, [id.value for id in current_ids], ancestors)
-        print(io, '.')
+        print(io, "`, got [")
+        for (index, id) in enumerate(current_ids)
+            index == 1 || print(io, ", ")
+            _print_selector_diagnostic(io, id.value, ancestors)
+        end
+        print(io, "].")
         error(String(take!(io)))
     end
     publication_time = float(simulation.current_step + 1)
@@ -8144,9 +8152,8 @@ function _refresh_output_request_for_application!(application, record, simulatio
             Base.@inline _with_output_request_target(_refresh_output_request_target!, record,
                 object_targets[object_id], record, simulation, application, object_id, target_start_time)
         else
-            _with_output_request_initial(_insert_output_request_target!,
-                record, simulation.compiled, application, object_id, object_targets, object_id,
-                _model_object(simulation.model, object_id).scale, target_start_time)
+            _insert_new_output_request_target!(record, simulation.compiled,
+                application, object_id, target_start_time)
         end
     end
     return nothing
