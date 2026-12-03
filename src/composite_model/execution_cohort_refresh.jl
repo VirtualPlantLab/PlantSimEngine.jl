@@ -375,7 +375,9 @@ function refresh_cohort_membership!(build_target::F, store::ExecutionCohortStore
         membership_changed |= changed
     end
     if isnothing(previous)
-        for object_id in current_ids
+        for current_id in current_ids
+            # The first pass admitted every current identity before committing any rows.
+            object_id = current_id::types.identity
             location = cohort_location(store, application_id, object_id; owner)
             isnothing(location) && throw(ArgumentError("An admitted target is missing its execution cohort location."))
             _with_execution_cohort_location(schema, store, location, owner, application_id, object_id) do admitted
