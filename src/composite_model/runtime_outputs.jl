@@ -4148,29 +4148,32 @@ function _model_execution_output_targets_match(
     )
 end
 
+function _manual_call_application_targets_object(compiled, application_id, object_id)
+    application = get(compiled.applications_by_id, application_id, nothing)
+    return !isnothing(application) && first(_sorted_object_id_position(application.target_ids, object_id))
+end
+
 function _manual_call_binding_has_changed_target(
     binding,
     compiled::CompiledCompositeModel,
 )
     _compiled_call_mode(binding) === :manual || return false
     _compiled_call_membership_is_observed(binding) || return false
-    for (application_id, object_id) in compiled.changed_execution_target_ids
+    changed = compiled.changed_execution_target_ids
+    isempty(changed) && return false
+    if length(binding.callee_object_ids) == 1
+        # A leaf calling its own submodel can probe the changed-target index directly.
+        object_id = only(binding.callee_object_ids)
+        for application_id in binding.callee_application_ids
+            (application_id, object_id) in changed || continue
+            _manual_call_application_targets_object(compiled, application_id, object_id) && return true
+        end
+        return false
+    end
+    for (application_id, object_id) in changed
         application_id in binding.callee_application_ids || continue
-        first(
-            _sorted_object_id_position(
-                binding.callee_object_ids,
-                object_id,
-            ),
-        ) || continue
-        application = get(compiled.applications_by_id, application_id, nothing)
-        isnothing(application) && continue
-        first(
-            _sorted_object_id_position(
-                application.target_ids,
-                object_id,
-            ),
-        ) || continue
-        return true
+        first(_sorted_object_id_position(binding.callee_object_ids, object_id)) || continue
+        _manual_call_application_targets_object(compiled, application_id, object_id) && return true
     end
     return false
 end
