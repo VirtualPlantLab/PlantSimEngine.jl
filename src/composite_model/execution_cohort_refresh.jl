@@ -219,6 +219,35 @@ end
     return nothing
 end
 
+@inline function _stage_target_for_identity!(staged, schema::OpenExecutionCohortSchema,
+    build::F, store, location, owner, application_id, id) where {F}
+    return _build_and_stage_cohort_target!(staged, schema, build, store, location, owner, application_id, id)
+end
+
+# Keep the selected identity and its permitted payloads in the same branch.
+# A status change can still select any payload family belonging to that identity type.
+@generated function _stage_target_for_identity!(staged, schema::ClosedExecutionCohortSchema{T},
+    build::F, store, location, owner, application_id, id) where {T,F}
+    targets = fieldtypes(T)
+    identity_types = unique(fieldtype(target, :object_id) for target in targets)
+    branches = Expr[]
+    for I in identity_types
+        matching = filter(target -> fieldtype(target, :object_id) === I, targets)
+        subset = ClosedExecutionCohortSchema{Tuple{matching...}}()
+        push!(branches, quote
+            if id isa $I
+                return _build_and_stage_cohort_target!(staged, $(QuoteNode(subset)), build,
+                    store, location, owner, application_id, id::$I)
+            end
+        end)
+    end
+    return quote
+        $(Expr(:meta, :inline))
+        $(branches...)
+        throw(ArgumentError("An object identity is outside the prepared cohort schema."))
+    end
+end
+
 @inline function _build_and_stage_cohort_target!(staged, schema, build_target::F,
     store, location, owner, application_id, object_id) where {F}
     _with_execution_cohort_location(schema, store, location, owner, application_id, object_id) do admitted
@@ -308,7 +337,7 @@ function refresh_cohort_membership!(build_target::F, store::ExecutionCohortStore
             push!(removed_ids, object_id)
             continue
         end
-        _build_and_stage_cohort_target!(staged_targets, schema, build_target, store,
+        _stage_target_for_identity!(staged_targets, schema, build_target, store,
             location, owner, application_id, object_id)
     end
     if !isnothing(previous) && isnothing(changed_ids)

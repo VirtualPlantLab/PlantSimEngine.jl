@@ -396,4 +396,35 @@ end
     @test only(flatten(closed)) === target
 end
 
+@testset "Mixed identity families retain all permitted statuses for each object" begin
+    root = make_target(1, 1.0f0)
+    changed_root = make_target(1, 2.0)
+    leaf = make_target((1, :Leaf, 1), 3.0)
+    wrong_leaf = make_target((1, :Leaf, 1), 4.0f0)
+    schema = schema_for(root, changed_root, leaf)
+    store = PSE.ExecutionCohortStore()
+    ids = ObjectId[root.object_id, leaf.object_id]
+    targets = Dict{ObjectId,Any}(root.object_id => root, leaf.object_id => leaf)
+    build = (id, previous) -> targets[id]
+    membership = PSE.refresh_cohort_membership!(build, store, :growth, ids, nothing;
+        schema).membership
+    @test membership.object_ids == ids
+    @test flatten(membership) == [root, leaf]
+
+    targets[root.object_id] = changed_root
+    targets[leaf.object_id] = wrong_leaf
+    @test_throws ArgumentError PSE.refresh_cohort_membership!(build, store, :growth, ids, ids;
+        previous=membership, schema)
+    @test only(membership.runs[1]) === root
+    @test only(membership.runs[2]) === leaf
+
+    targets[leaf.object_id] = leaf
+    refreshed = PSE.refresh_cohort_membership!(build, store, :growth, ids, ids;
+        previous=membership, schema)
+    @test refreshed.membership === membership
+    @test membership.object_ids == ids
+    @test only(membership.runs[1]) === changed_root
+    @test only(membership.runs[2]) === leaf
+end
+
 end
