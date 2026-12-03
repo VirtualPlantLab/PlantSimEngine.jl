@@ -3772,7 +3772,8 @@ function _update_structural_many_sources!(
 )
     binding.multiplicity == :many || return :fallback
     binding.carrier_hint == :ref_vector || return :fallback
-    isnothing(binding.application) && return :fallback
+    application_filter = binding.application
+    isnothing(application_filter) && return :fallback
     carrier_references = parent(binding.carrier)
     default_scope = _default_dependency_scope(model, binding.consumer_id)
     I = keytype(model.registry.objects)
@@ -3795,7 +3796,7 @@ function _update_structural_many_sources!(
             object_id,
             binding.source_var,
             binding.process,
-            binding.application,
+            application_filter,
             applications_by_id,
             distributed_outputs,
             applications_by_object,
@@ -6397,44 +6398,39 @@ end
 _selector_has_policy(selector::AbstractObjectMultiplicity) =
     haskey(criteria(selector), :policy)
 
-_model_policy_from_admitted_application(application, source_var::Symbol) =
-    _policy_for_output(_application_default_model(application), source_var)
+_model_policy_from_admitted_application(application, source_tag) =
+    _policy_for_output(_application_default_model(application), _input_reference_name(source_tag))
 
-function _model_policy_from_source_application(applications_by_id, application_id::Symbol, source_var::Symbol)
+function _model_policy_from_source_application(applications_by_id, application_id::Symbol, source_tag)
     haskey(applications_by_id, application_id) || error(
         "No compiled model application with id `$(application_id)` while resolving ",
-        "default output policy for `$(source_var)`."
+        "default output policy for `$(_input_reference_name(source_tag))`."
     )
     return Base.@inline _with_metadata_entry(_model_policy_from_admitted_application,
-        applications_by_id, application_id, source_var)
+        applications_by_id, application_id, source_tag)
 end
 
-function _model_selector_policy(selector::AbstractObjectMultiplicity, applications_by_id, source_application_ids, source_var::Symbol)
+function _model_selector_policy(selector::AbstractObjectMultiplicity, applications_by_id, source_application_ids, source_tag)
     if _selector_has_policy(selector)
         policy = _selector_policy(selector)
         policy isa PreviousTimeStep && return policy
         return _as_schedule_policy(
             policy;
-            context="model input policy for `$(source_var)`",
+            context="model input policy for `$(_input_reference_name(source_tag))`",
         )
     end
     isempty(source_application_ids) && return HoldLast()
-    length(source_application_ids) == 1 && return _model_policy_from_source_application(
-        applications_by_id,
-        only(source_application_ids),
-        source_var,
-    )
-    policies = [
-        _model_policy_from_source_application(applications_by_id, application_id, source_var)
-        for application_id in source_application_ids
-    ]
-    first_policy = first(policies)
-    all(policy -> policy == first_policy, policies) && return first_policy
-    error(
-        "Cannot infer default policy for model input from `$(source_var)` because ",
-        "selector resolves several source applications `", _selector_diagnostic_text(source_application_ids), "` with ",
-        "different output policies. Add `policy=...` to the `inputs=...` selector."
-    )
+    first_policy = _model_policy_from_source_application(
+        applications_by_id, first(source_application_ids), source_tag)
+    for application_id in Iterators.drop(source_application_ids, 1)
+        policy = _model_policy_from_source_application(applications_by_id, application_id, source_tag)
+        policy == first_policy || error(
+            "Cannot infer default policy for model input from `$(_input_reference_name(source_tag))` because ",
+            "selector resolves several source applications `", _selector_diagnostic_text(source_application_ids), "` with ",
+            "different output policies. Add `policy=...` to the `inputs=...` selector."
+        )
+    end
+    return first_policy
 end
 
 function _selector_window(selector::AbstractObjectMultiplicity)
@@ -9417,7 +9413,7 @@ function _materialize_input_route(
     source_var = _input_reference_name(source_var_tag)
     source_ids = sources.source_ids
     source_application_ids = sources.source_application_ids
-    policy = _model_selector_policy(selector, applications_by_id, source_application_ids, source_var)
+    policy = _model_selector_policy(selector, applications_by_id, source_application_ids, source_var_tag)
     if policy isa PreviousTimeStep
         policy.variable == input_sym || error(
             "PreviousTimeStep marker for input `$(input_sym)` on application ",

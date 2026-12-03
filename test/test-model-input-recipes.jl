@@ -103,6 +103,27 @@ end
         binding.input === :left ? :x : :y) for binding in fresh)
 end
 
+@testset "Many inputs compare the policy values of all selected writers" begin
+    linear = Interpolate(:linear, :hold)
+    held = Interpolate(:hold, :hold)
+    function policy_scene(a, b; override=(;))
+        return CompositeModel(Object(:a; scale=:Leaf), Object(:b; scale=:Leaf), Object(:reader; scale=:Reader);
+            applications=(
+                ModelSpec(Writer(1f0, Ref(a)); name=:a, on=One(id=:a)),
+                ModelSpec(Writer(2f0, Ref(b)); name=:b, on=One(id=:b)),
+                ModelSpec(AggregateReader(); name=:reader, on=One(id=:reader),
+                    inputs=(values=Many(SceneScope(); scale=:Leaf, var=:x, override...),)),
+            ), environment=(duration=Hour(1),))
+    end
+    simulation = run!(policy_scene(linear, linear); steps=0, outputs=:none)
+    @test only(simulation.compiled.input_bindings).policy == linear
+    for (a, b) in ((linear, held), (held, linear))
+        @test_throws "different output policies" run!(policy_scene(a, b); steps=0, outputs=:none)
+    end
+    simulation = run!(policy_scene(linear, held; override=(policy=HoldLast(),)); outputs=:all)
+    @test outputs(simulation)[(:reader, ObjectId(:reader), :total)] == [(1.0, 3.0)]
+end
+
 @testset "restaging admitted scalar and Many inputs retains official cells" begin
     many_model = CompositeModel(Object(:reader; scale=:Reader),
         Object(:source; scale=:Leaf);
