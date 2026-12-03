@@ -859,6 +859,13 @@ end
     @test first(removed).geometry === original
     @test last(removed).ancestors ==
           (ObjectId(:tree), ObjectId(13), ObjectId(12), ObjectId(:tip))
+
+    position = (x=2.0,)
+    update_geometry!(model, :tree, position)
+    mixed = last(Advanced.lifecycle_delta(model).moved)
+    @test mixed isa Advanced.LifecycleMoveEvent{typeof(replacement),typeof(position)}
+    @test mixed.old_geometry === replacement
+    @test mixed.new_geometry === position
 end
 
 @testset "lifecycle delta supports partial cache consumption" begin
