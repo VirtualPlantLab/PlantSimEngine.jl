@@ -1,11 +1,14 @@
 # Compile a scenario with JuliaC
 
-PlantSimEngine can prepare a fixed one-object `CompositeModel` for a
-standalone executable. You choose the models and connections in the app's
-source code. The app can accept data at runtime, such as the number of
-simulation steps. The ordinary `run!` workflow supports the broader range
-of PlantSimEngine scenarios. For a plant that can grow new organs, see
+Use JuliaC to turn a `CompositeModel` into a standalone executable. This
+guide starts with a fixed one-object model. For a plant that starts
+without leaves, creates one and measures its width, go directly to
 [Prepare a growing plant](@ref).
+
+Both apps use the same model kernels as an interactive `run!`. Their
+source code defines the models and connections. Each executable reads
+its input values at launch, so you can change the number of steps or the
+new leaf's initial width between runs.
 
 ## Compare the two executions in Julia
 
