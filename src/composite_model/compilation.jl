@@ -9885,7 +9885,11 @@ function _resolved_compiled_call_membership(
         # A newborn has no compiled application/status/environment target until
         # the safe refresh barrier. Keep it out of a first complete view so the
         # observed binding's normal addition delta can append it exactly once.
-        pending_added_ids = Set{keytype(model.registry.objects)}(snapshot.id for snapshot in lifecycle_delta(model).added)
+        objects = model.registry.objects
+        pending_added_ids = Set{keytype(objects)}()
+        for snapshot in lifecycle_delta(model).added
+            push!(pending_added_ids, _index_object_id(objects, snapshot.id))
+        end
         filter!(object_id -> object_id ∉ pending_added_ids, object_ids)
     end
     application_ids = Symbol[]

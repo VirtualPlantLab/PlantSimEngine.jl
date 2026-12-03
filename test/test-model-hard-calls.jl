@@ -1334,6 +1334,8 @@ end
     simulation = run!(model; outputs=:none)
     retained_view = call_targets(LAZY_MANY_CALL_CONTEXT[], :children)
     reparent_object!(model, :leaf_move, :plant_a)
+    newborn = ObjectId((:plant_a, :Leaf, 1))
+    register_object!(model, Object(newborn; scale=:Leaf, parent=:plant_a))
     @test Advanced.bindings_dirty(model)
 
     # A first complete view inside the pending lifecycle event stays on the
@@ -1347,8 +1349,9 @@ end
     )
 
     continue!(simulation)
-    @test getproperty.(collect(retained_view), :object_id) ==
-          ObjectId[ObjectId(:leaf_keep), ObjectId(:leaf_move)]
+    refreshed_ids = getproperty.(collect(retained_view), :object_id)
+    @test filter(!=(newborn), refreshed_ids) == ObjectId[ObjectId(:leaf_keep), ObjectId(:leaf_move)]
+    @test count(==(newborn), refreshed_ids) == 1
 end
 
 @testset "detached retained Many rebuilds after later lifecycle changes" begin
