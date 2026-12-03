@@ -122,7 +122,16 @@ function _output_target_context(targets::OutputTargets)
     return "application `$(binding.application_id)`, output variables `$(names)`"
 end
 
-_output_coverage_ids_text(ids) = string([id.value for id in ids])
+function _output_coverage_ids_text(ids)
+    io = IOBuffer()
+    print(io, '[')
+    for (i, id) in enumerate(ids)
+        i == 1 || print(io, ", ")
+        _show_object_id_element(io, id.value)
+    end
+    print(io, ']')
+    return String(take!(io))
+end
 function _output_coverage_ids_text(ids::Vector{ObjectId{Symbol}})
     return _diagnostic_symbol_list(Symbol[id.value for id in ids])
 end
@@ -210,10 +219,10 @@ end
 # An open or differently typed ID column still accepts arbitrary identities.
 _output_coverage_id_type(ids, target_ids) = ObjectId
 function _output_coverage_id_type(
-    ::AbstractVector{ObjectId{T}},
-    ::AbstractVector{ObjectId{T}},
-) where {T}
-    return isconcretetype(T) ? ObjectId{T} : ObjectId
+    ::AbstractVector{I},
+    ::AbstractVector{I},
+) where {I<:ObjectId}
+    return I
 end
 
 function _output_coverage_error(

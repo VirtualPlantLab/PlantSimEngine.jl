@@ -994,3 +994,34 @@ end
     @test writer_row.owner_kinds == [:output_destination]
     @test last.(outputs(simulation)[(:inclusive_writer, ObjectId(:plant), :x)]) == [10.0]
 end
+
+@testset "An invalid output table preserves all mixed-ID destinations" begin
+    tree = ObjectId(1)
+    leaf = ObjectId((1, :Leaf, 2))
+    foreign = ObjectId((2, :Leaf, 9))
+    # The scene is also an admitted identity although it is not a destination.
+    ID = Union{typeof(tree),typeof(leaf),typeof(ObjectId(:scene))}
+    for bad_ids in (ID[foreign, foreign], ObjectId[ObjectId("unregistered"), leaf])
+        writer = OutputTargetsApiWriterModel((object_id=bad_ids, incident_par=[1.0, 2.0]))
+        model = output_targets_api_scene(writer; leaf_ids=(tree, leaf))
+        err = try
+            run!(model; outputs=:none)
+            nothing
+        catch cause
+            cause
+        end
+        @test err isa ArgumentError
+        message = sprint(showerror, err)
+        @test occursin("unknown result ID", message)
+        @test occursin("missing destination ID", message)
+        if first(bad_ids) === foreign
+            @test occursin("duplicate result ID", message)
+            @test occursin("(2, :Leaf, 9)", message)
+            @test occursin("(1, :Leaf, 2)", message)
+        else
+            @test occursin("unregistered", message)
+        end
+        @test model_status(model, tree).incident_par == 0.0
+        @test model_status(model, leaf).incident_par == 0.0
+    end
+end
