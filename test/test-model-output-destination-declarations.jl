@@ -390,7 +390,7 @@ end
         Object(:leaf_b; scale=:Leaf, parent=:plant_b);
         applications=(
             ModelSpec(
-                OutputDestinationProbeModel();
+                OutputDestinationProbeModel((tick=0, incident_par=Distributed(Default(0.0))));
                 name=:plant_probe,
                 on=Many(scale=:Plant),
                 outputs_to=(
@@ -410,6 +410,8 @@ end
     @test by_target[(:plant_probe, ObjectId(:plant_b))].output_1.destination_ids ==
           ObjectId[ObjectId(:leaf_b)]
     @test Set(keys(compiled.distributed_outputs.writer_ownership)) == Set([
+        (ObjectId(:plant_a), :tick),
+        (ObjectId(:plant_b), :tick),
         (ObjectId(:leaf_a), :incident_par),
         (ObjectId(:leaf_b), :incident_par),
     ])
@@ -425,25 +427,29 @@ end
         Object(:leaf_a; scale=:Leaf, parent=:plant_a);
         applications=model.applications,
     )
-    simulation = run!(dynamic_model; outputs=:none)
+    simulation = run!(dynamic_model; outputs=:all)
     initial_compiled_type = typeof(simulation.compiled)
+    new_plant = ObjectId(17)
+    new_leaf = ObjectId((17, :Leaf, 1))
     register_object!(
         dynamic_model,
-        Object(:plant_b; scale=:Plant);
+        Object(new_plant; scale=:Plant);
         parent=:scene,
     )
     register_object!(
         dynamic_model,
-        Object(:leaf_b; scale=:Leaf);
-        parent=:plant_b,
+        Object(new_leaf; scale=:Leaf);
+        parent=new_plant,
     )
     continue!(simulation)
     @test typeof(simulation.compiled) === initial_compiled_type
     @test length(simulation.compiled.distributed_outputs.bindings) == 2
-    @test only(
-        object for object in model_objects(dynamic_model; scale=:Leaf)
-        if object.id == ObjectId(:leaf_b)
-    ).status.incident_par == 0.0
+    @test model_status(dynamic_model, new_leaf).incident_par == 0.0
+    histories = outputs(simulation)
+    @test haskey(histories, (:plant_probe, new_plant, :tick))
+    @test haskey(histories, (:plant_probe, new_leaf, :incident_par))
+    @test !haskey(histories, (:plant_probe, new_plant, :incident_par))
+    @test !haskey(histories, (:plant_probe, new_leaf, :tick))
 end
 
 

@@ -241,8 +241,12 @@ scene with `on=One(id=:scene)` and declare its leaf flux with
 When every destination uses a `Float64` cell for that flux, the first leaf
 receives its value at the next execution of the light model. A request for
 the flux history records that first sample.
-A distributed writer with no representative at step zero still requires
-application-specific preparation.
+A distributed writer needs a representative at step zero for each combination
+of model type and object ID type on which it may run. If a fixed set of emitters
+sends values to a growing population, select the emitters by ID and the
+destinations by scale. For example, `on=Many(id=(7, :lamp), scale=:Emitter)`
+keeps the two emitters fixed while `OutputTo(Many(Subtree(); scale=:Leaf))`
+includes leaves born later under either emitter.
 
 For example, two parents may store the same field as `Float32` and
 `Float64`. A newborn leaf with a single live `One(Ancestor(...))` input

@@ -1906,19 +1906,15 @@ function _model_output_object_ids(
     variable::Symbol,
     distributed_outputs::CompiledDistributedOutputs,
 )
+    # A declared output is either local or distributed. Only distributed
+    # variables have an entry in the compiled destination membership index.
+    variable in _model_output_names(application) && return application.target_ids
     destination_ids = get(
         distributed_outputs.destination_ids_by_application_variable,
         (application.id, variable),
         nothing,
     )
-    variable in _model_output_names(application) ||
-        return isnothing(destination_ids) ? ObjectId[] : destination_ids
-    isnothing(destination_ids) && return application.target_ids
-    object_ids = copy(application.target_ids)
-    append!(object_ids, destination_ids)
-    _sort_object_ids!(object_ids)
-    unique!(object_ids)
-    return object_ids
+    return isnothing(destination_ids) ? ObjectId[] : destination_ids
 end
 
 _model_output_object_ids(compiled, application, variable::Symbol) =
