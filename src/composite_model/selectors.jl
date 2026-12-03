@@ -1534,7 +1534,12 @@ function _resolve_object_ids(
             "`Ancestor(...)` selectors require a current object context.",
         )
         ancestor_id = _scope_anchor(model, scope::Ancestor, current_id)
-        matches(isnothing(ancestor_id) ? () : (ancestor_id,))
+        # The topology lookup already selected the nearest live ancestor.
+        if ancestor_id isa I && _selector_matches_object_labels(model, matcher, ancestor_id)
+            I[ancestor_id]
+        else
+            I[]
+        end
     elseif !isnothing(local_ids)
         matches(local_ids)
     elseif !isnothing(relation) && relation != :descendants

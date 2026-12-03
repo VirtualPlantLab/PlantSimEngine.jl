@@ -52,6 +52,17 @@ end
     @test_throws ErrorException nearest_ancestor(model,:leaf;scale=:Plant)
 end
 
+@testset "public ancestor selectors apply filters to the nearest plant" begin
+    model = ancestor_scene()
+    scope = Ancestor(scale=:Plant)
+    @test resolve_object_ids(model, Many(scope; scale=:Plant, kind=:dormant); context=:leaf) == [ObjectId(:middle)]
+    @test isempty(resolve_object_ids(model, Many(scope; scale=:Plant, kind=:plant); context=:leaf))
+    @test resolve_object_ids(model, One(scope; scale=:Plant, id=:middle); context=:leaf) == [ObjectId(:middle)]
+    @test isempty(resolve_object_ids(model, OptionalOne(scope; scale=:Plant, id=1); context=:leaf))
+    @test isempty(resolve_object_ids(model, Many(scope; scale=:Plant); context=:scene))
+    @test_throws ErrorException resolve_object_ids(model, One(scope; scale=:Plant); context=:scene)
+end
+
 @testset "indexed ancestry retains inconsistent-cache validation order" begin
     model=ancestor_scene()
     path=model.registry.ancestor_ids_by_object[ObjectId(:leaf)]
