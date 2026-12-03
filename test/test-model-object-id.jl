@@ -1,8 +1,16 @@
+struct CustomDisplayedObjectKey end
+Base.show(io::IO, ::Tuple{CustomDisplayedObjectKey,Symbol}) = print(io, "custom-tuple-key")
+
 @testset "ObjectId display" begin
     @test repr(ObjectId(42)) == "ObjectId(42)"
     @test repr(ObjectId(:leaf)) == "ObjectId(:leaf)"
     @test repr(ObjectId("leaf")) == "ObjectId(:leaf)"
     @test repr(ObjectId(1.0f0)) == "ObjectId(1.0f0)"
+    for key in ((), (:root,), (1, :Leaf, 2), (:plant, :Leaf, 2), (:a, :+, -1),
+        (CustomDisplayedObjectKey(), :leaf), (UInt8(2), :leaf)), compact in (false, true)
+        context = IOContext(IOBuffer(), :compact => compact, :typeinfo => typeof(key))
+        @test sprint(show, ObjectId(key); context) == "ObjectId(" * sprint(show, key; context) * ")"
+    end
 end
 
 PlantSimEngine.@process "object_identity_probe" verbose = false

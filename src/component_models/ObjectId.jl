@@ -13,6 +13,11 @@ ObjectId(id::AbstractString) = ObjectId(Symbol(id))
 
 function Base.show(io::IO, id::ObjectId)
     print(io, "ObjectId(")
-    show(io, id.value)
+    value = id.value
+    if value isa Union{Symbol,Tuple{Vararg{Union{Int,Symbol}}}}
+        _show_object_id_element(io, value)
+    else
+        show(io, value)
+    end
     print(io, ')')
 end
