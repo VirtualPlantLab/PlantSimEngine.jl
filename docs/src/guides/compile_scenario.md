@@ -87,9 +87,10 @@ commands should each print `4,10.0`.
 ```
 
 The second command advances one program in two chunks. It keeps the
-accumulated state between chunks. Keep the whole bundle together when
-moving it. If your app uses bundled artifacts, point `JULIA_DEPOT_PATH` to
-the bundle's `share/julia` directory when running it.
+accumulated state between chunks. Distribute the whole bundle, including
+its libraries. Build and test a bundle for each operating system and CPU
+architecture you support. If your app uses bundled artifacts, point
+`JULIA_DEPOT_PATH` to the bundle's `share/julia` directory when running it.
 
 ## Adapt the app to your model
 
@@ -115,11 +116,11 @@ same rules as `run!`. The model parameters, constants, initial status and
 environment rows are captured at build time. The example accepts the
 number of steps at runtime.
 
-Models that need multiple objects, an MTG, mounted instances, time-varying
-or spatial environments, environment commits, different cadences, temporal
-inputs, hard calls, initializers, distributed or stream-only outputs,
-topology edits, or retained histories can run through the ordinary
-PlantSimEngine API.
+For a scenario with several organs, an MTG, model calls or output histories,
+start from the growing-plant example below. Its prepared simulation also
+works for runs in which every organ is present from the start. The section
+on [types available during growth](@ref "Types available during growth")
+explains which bindings and outputs can be prepared from the declarations.
 
 ### Prepare a growing plant
 
