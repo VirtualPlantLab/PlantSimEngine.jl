@@ -73,7 +73,7 @@ function _check_target(application, target)
 end
 
 """
-    prepare(model::CompositeModel; constants=Constants(), growth=false, outputs=:none)
+    prepare(model::CompositeModel; constants=Constants(), growth=false, outputs=:none, object_id_types=())
 
 Prepare private execution state for a standalone application from a fresh
 `CompositeModel` at build time.
@@ -97,11 +97,20 @@ scheduler remain active. Preparation derives the
 execution types for future targets from the model's declarations. Pass
 `outputs` as for `run!`. Preparation reports an application whose future
 types it cannot determine before a kernel runs.
+
+Growing models normally infer their object ID types from existing objects and
+literal application selectors. If growth introduces another type of ID, list
+its concrete value type in `object_id_types`. For example, a future organ
+identified by `(:palm, :Leaf, 1)` needs `object_id_types=(Tuple{Symbol,Symbol,Int},)`.
+Objects are still created by the model during the simulation. String IDs follow
+the usual `ObjectId` conversion to symbols.
 """
-function prepare(model::PSE.CompositeModel; constants=PSE.Constants(), growth::Bool=false, outputs=:none)
+function prepare(model::PSE.CompositeModel; constants=PSE.Constants(), growth::Bool=false,
+    outputs=:none, object_id_types=())
     if growth
-        return PSE._prepare_growing_simulation(model; constants, outputs)
+        return PSE._prepare_growing_simulation(model; constants, outputs, object_id_types)
     end
+    object_id_types === () || throw(ArgumentError("Preparing future object ID types requires growth=true."))
     outputs === :none || throw(ArgumentError("Preparing retained outputs requires growth=true."))
     length(model.registry.objects) == 1 ||
         throw(ArgumentError("Compilation requires one object with fixed topology."))

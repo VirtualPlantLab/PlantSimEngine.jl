@@ -158,9 +158,10 @@ width and updates the same cell on later days. Its `run_call!` publishes
 the reader's measurement after each update.
 
 To adapt the example, assemble the growth model, its possible consumers and
-their calls before constructing the `CompositeModel`. In a stand, give each
-plant its own `Bud` or event queue. Only the emergence model reads that state.
-The leaves share their parent's clock and each leaf retains its own width.
+their calls before constructing the `CompositeModel`. To run emergence on
+every plant in a stand, use `on=Many(scale=:Plant)` and give each plant its
+own `Bud`. Only the emergence model reads that state. Each leaf reads its
+own parent's clock through `Ancestor(scale=:Plant)` and retains its own width.
 An architecture model can keep branch geometry and botanical annotations in
 the MTG. When another model needs a changing quantity, publish it through an
 output on the plant or organ where the consumer reads it.
@@ -208,7 +209,25 @@ the initial plant to have zero leaves. The prepared simulation stores the
 types needed to attach the leaf model when a leaf appears. An application
 declared with `on=One(...)` requires exactly one target at preparation.
 Steps, organ counts and initial values can vary at runtime.
-If the declarations leave a type undetermined, preparation reports the
+
+Suppose a plant starts as `Object(:palm; scale=:Plant)` and its architecture
+model later registers leaves with IDs such as `(:palm, :Leaf, 1)`. The registry
+sees only a `Symbol` at step zero. If no application names a leaf ID, supply
+the future ID type once when preparing this scenario.
+
+```julia
+simulation = Compilation.prepare(model; growth=true,
+    object_id_types=(Tuple{Symbol,Symbol,Int},))
+```
+
+The trailing comma makes this a tuple containing one ID type. It covers
+different plant names, organ labels such as `:Leaf` and `:Internode`, and
+every integer slot. Each object's scale selects the models that apply to it.
+Once the leaf exists, select it with `One(id=ObjectId((:palm, :Leaf, 1)))`.
+The MTG example above uses integer IDs for both the plant and its leaves, so
+its preparation already knows their type.
+
+If the declarations leave a port type undetermined, preparation reports the
 application or input involved.
 For example, the preparer can derive a new leaf's scalar inputs from a
 declared source and its local outputs from the model's ports. A custom

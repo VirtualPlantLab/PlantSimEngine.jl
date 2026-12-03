@@ -350,6 +350,53 @@ end
         with_selector(One(scale=:Leaf, id=2)); growth=true)
 end
 
+@testset "future ID value types add identities without creating target objects" begin
+    organ_id = Tuple{Symbol,Symbol,Int}
+    domain = Union{ObjectId{Symbol},ObjectId{Int},ObjectId{organ_id}}
+    make_model() = CompositeModel(Object(:scene; scale=:Scene), Object(1; parent=:scene, scale=:Plant);
+        applications=(ModelSpec(Counter(); name=:leaves, on=Many(scale=:Leaf)),))
+    authored = make_model()
+    prepared = Compilation.prepare(authored; growth=true, object_id_types=(organ_id,), outputs=:all)
+    ordinary = run!(make_model(); steps=0, outputs=:all)
+    @test keytype(prepared.model.registry.objects) === domain
+    @test Set(object_ids(prepared.model)) == Set(ObjectId.((:scene, 1)))
+    @test isempty(object_ids(prepared.model; scale=:Leaf))
+    first_leaf, second_leaf = ObjectId((:palm,:Leaf,1)), ObjectId((:palm,:Leaf,2))
+    @test typeof(first_leaf) === typeof(second_leaf) === ObjectId{organ_id}
+    for sim in (ordinary, prepared)
+        register_object!(sim.model, Object(first_leaf; parent=1, scale=:Leaf))
+        step!(sim)
+        register_object!(sim.model, Object(second_leaf; parent=1, scale=:Leaf))
+        step!(sim)
+        @test Set(object_ids(sim.model; scale=:Leaf)) == Set((first_leaf, second_leaf))
+        @test final_state(sim, first_leaf).visits == 2
+        @test final_state(sim, second_leaf).visits == 1
+        @test outputs(sim)[(:leaves, first_leaf, :visits)] == [(1.0,1), (2.0,2)]
+        @test outputs(sim)[(:leaves, second_leaf, :visits)] == [(2.0,1)]
+    end
+    @test isequal(collect_outputs(prepared; sink=nothing), collect_outputs(ordinary; sink=nothing))
+    @test isempty(object_ids(authored; scale=:Leaf))
+    unhinted = Compilation.prepare(make_model(); growth=true)
+    @test_throws ArgumentError register_object!(unhinted.model,
+        Object(first_leaf; parent=1, scale=:Leaf))
+    @test isempty(object_ids(unhinted.model; scale=:Leaf))
+
+    literals = CompositeModel(Object(:scene; scale=:Scene);
+        applications=(ModelSpec(Counter(); name=:counter, on=Many(id=1)),))
+    with_literal = Compilation.prepare(literals; growth=true, object_id_types=(organ_id,organ_id))
+    @test keytype(with_literal.model.registry.objects) === domain
+    @test length(object_ids(with_literal.model)) == 1
+    sealed = PSE._with_object_id_domain(make_model(), Union{ObjectId{Symbol},ObjectId{Int},ObjectId{UInt8}})
+    expanded = Compilation.prepare(sealed; growth=true, object_id_types=(organ_id,))
+    @test keytype(expanded.model.registry.objects) === Union{domain,ObjectId{UInt8}}
+    strings = Compilation.prepare(make_model(); growth=true, object_id_types=(String,))
+    @test keytype(strings.model.registry.objects) === Union{ObjectId{Symbol},ObjectId{Int}}
+    @test_throws "requires growth=true" Compilation.prepare(make_model(); object_id_types=(organ_id,))
+    for invalid in (Int, (1,), (Integer,), (Union{Int,Symbol},), (ObjectId{Int},))
+        @test_throws ArgumentError Compilation.prepare(make_model(); growth=true, object_id_types=invalid)
+    end
+end
+
 struct Reporter <: AbstractProspective_Mixed_Identity_CounterModel end
 PSE.outputs_(::Reporter) = (signal=Distributed(Default(0.0)),)
 

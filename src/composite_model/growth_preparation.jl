@@ -27,10 +27,15 @@ end
 
 # Current objects and literal application selectors both name real ID classes.
 # Keep an already sealed registry's domain, including classes with no live row.
-function _with_growth_object_ids(model)
+function _with_growth_object_ids(model, added_id_types)
     objects = model.registry.objects
-    keytype(objects) === ObjectId || return _with_object_id_domain(model)
-    types = Set{DataType}(typeof(id) for id in keys(objects))
+    current = keytype(objects)
+    if current !== ObjectId
+        domain = isempty(added_id_types) ? nothing : Union{current,added_id_types...}
+        return _with_object_id_domain(model, domain)
+    end
+    types = Set{DataType}(added_id_types)
+    union!(types, (typeof(id) for id in keys(objects)))
     for recipe in _authored_application_recipes(_scenario_preparation(model))
         ids = recipe.target_matcher.id
         isnothing(ids) && continue
@@ -41,13 +46,19 @@ function _with_growth_object_ids(model)
     return _with_object_id_domain(model, isempty(types) ? nothing : Union{types...})
 end
 
-function _prepare_growing_simulation(model; constants, outputs)
+function _prepare_growing_simulation(model; constants, outputs, object_id_types)
     isnothing(model.binding_cache) && isnothing(model.environment_binding_cache) ||
         throw(ArgumentError("Prepare growth on a fresh CompositeModel before running its simulation."))
+    object_id_types isa Tuple || throw(ArgumentError("object_id_types must be a tuple of concrete ID value types."))
+    added_id_types = map(object_id_types) do T
+        T isa DataType && isconcretetype(T) && !(T <: ObjectId) ||
+            throw(ArgumentError("object_id_types expects concrete ID value types such as Int or Tuple{Symbol,Symbol,Int}."))
+        T <: AbstractString ? ObjectId{Symbol} : ObjectId{T}
+    end
     environment = _collecting_environment_binding_schema()
     function fresh(; storage...)
         owned_model, owned_constants = deepcopy((model, constants))
-        return _prepare_simulation!(_with_growth_object_ids(owned_model);
+        return _prepare_simulation!(_with_growth_object_ids(owned_model, added_id_types);
             steps=0, constants=owned_constants, outputs, storage...)
     end
     initial = fresh(; environment_schema=environment)

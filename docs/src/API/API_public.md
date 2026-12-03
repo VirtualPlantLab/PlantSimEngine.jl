@@ -423,6 +423,12 @@ one-object subset of `CompositeModel`. Use `continue!`, `step!`,
 `Compilation.prepare(model; growth=true, outputs=:none)` prepares a private
 `Simulation` for supported growing scenarios at step zero. It uses each
 application's declarations to prepare its future targets.
+If new objects use a type of ID absent from the initial objects and literal
+application selectors, add its concrete value type with `object_id_types`.
+For example, `object_id_types=(Tuple{Symbol,Symbol,Int},)` admits both
+`(:palm, :Leaf, 1)` and `(:palm, :Leaf, 2)`. Each remains a distinct object.
+Existing integer and symbol IDs keep their types.
+
 `Compilation.compile(app_project; destination, name="simulation")` builds
 and bundles a named Julia app when JuliaC is loaded. The
 [compilation guide](../guides/compile_scenario.md) shows both steps.
