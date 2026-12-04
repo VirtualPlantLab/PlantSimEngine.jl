@@ -1582,7 +1582,13 @@ outputs(sim::Simulation) = sim.temporal_streams
         return result
     end
 
+    _snapshot_storage_element(::Type{T}) where {T} = _shallow_status_record_field(T)
+    _snapshot_storage_element(::Type{Base.RefValue{T}}) where {T} = _snapshot_storage_element(T)
+    _snapshot_storage_element(::Type{Array{T,N}}) where {T,N} = _snapshot_storage_element(T)
+
     function _snapshot_value(value::Array{T,N}, memo) where {T,N}
+        # Application-defined array copies can own data outside the Julia object graph.
+        _snapshot_storage_element(T) || return Base.deepcopy_internal(value, memo)::Array{T,N}
         haskey(memo, value) && return memo[value]::Array{T,N}
         result = Array{T,N}(undef, ntuple(Returns(0), Val(N)))
         memo[value] = result

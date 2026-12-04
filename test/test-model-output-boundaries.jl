@@ -495,3 +495,72 @@ end
     @test !live.flags[1]
     @test current_step(simulation) == 0
 end
+
+struct BoundarySnapshotSample
+    slot::Int
+end
+
+const boundary_sample_store = Float64[]
+function boundary_sample(value)
+    push!(boundary_sample_store, value)
+    return BoundarySnapshotSample(length(boundary_sample_store))
+end
+boundary_value(sample::BoundarySnapshotSample) = boundary_sample_store[sample.slot]
+
+function Base.deepcopy_internal(samples::Vector{BoundarySnapshotSample}, memo::IdDict)
+    haskey(memo, samples) && return memo[samples]::Vector{BoundarySnapshotSample}
+    result = similar(samples)
+    memo[samples] = result
+    for (i, sample) in pairs(samples)
+        # Repeated handles still describe one sample across different status fields.
+        result[i] = get!(memo, sample) do
+            boundary_sample(boundary_value(sample))
+        end::BoundarySnapshotSample
+    end
+    return result
+end
+
+@testset "final state preserves model-owned samples and shared storage" begin
+    empty!(boundary_sample_store)
+    data = collect(1:4)
+    shape = reshape(data, 2, 2)
+    backing = @static if isdefined(Core, :Memory)
+        (buffer=getfield(getfield(data, :ref), :mem),)
+    else
+        (;)
+    end
+    simulation = run!(CompositeModel(Object(:leaf; status=Status(;
+        samples=BoundarySnapshotSample[], alias=BoundarySnapshotSample[], shared=BoundarySnapshotSample[],
+        cycle=Any[], data=data, shape=shape, window=view(data, 2:3), backing...,
+    ))); steps=0, outputs=:none)
+    live = model_status(simulation, :leaf)
+    live.samples = [boundary_sample(2.5), boundary_sample(7.5)]
+    live.alias = live.samples
+    live.shared = [last(live.samples)]
+    push!(live.cycle, live.cycle)
+    live.shape = reshape(live.data, 2, 2)
+    live.window = view(live.data, 2:3)
+    @static if isdefined(Core, :Memory)
+        live.buffer = getfield(getfield(live.data, :ref), :mem)
+    end
+
+    reference = deepcopy(NamedTuple(live))
+    saved = final_state(simulation, :leaf)
+    boundary_sample_store[first(live.samples).slot] = 9.0
+    boundary_sample_store[last(live.samples).slot] = -3.0
+    @test typeof(saved) === typeof(reference)
+    @test boundary_value.(saved.samples) == boundary_value.(reference.samples) == [2.5, 7.5]
+    @test boundary_value(only(saved.shared)) == boundary_value(only(reference.shared)) == 7.5
+    @test last(saved.samples) === only(saved.shared)
+    @test saved.samples === saved.alias && saved.samples !== live.samples
+    @test only(saved.cycle) === saved.cycle && saved.cycle !== live.cycle
+    @test parent(saved.window) === saved.data && saved.data !== live.data
+    saved.shape[2] = reference.shape[2] = 21
+    @test saved.data == reference.data
+    @static if isdefined(Core, :Memory)
+        @test saved.buffer === getfield(getfield(saved.data, :ref), :mem)
+        @test saved.buffer !== live.buffer && saved.buffer[2] == 21
+    end
+    saved.window[1] = reference.window[1] = 15
+    @test saved.shape == reference.shape && live.data == 1:4
+end
