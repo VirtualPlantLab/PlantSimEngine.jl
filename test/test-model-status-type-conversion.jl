@@ -46,6 +46,12 @@ end
 Base.deepcopy_internal(values::Vector{ModelOwnedDefaultCell}, ::IdDict) =
     [ModelOwnedDefaultCell(cell.value + 1) for cell in values]
 
+struct ModelOwnedBitsCell
+    value::Int
+end
+Base.deepcopy_internal(values::Vector{ModelOwnedBitsCell}, ::IdDict) =
+    [ModelOwnedBitsCell(cell.value + 1) for cell in values]
+
 struct StatusRecordLabel
     symbol::Symbol
 end
@@ -87,6 +93,12 @@ Base.deepcopy_internal(values::Vector{@NamedTuple{label::StatusRecordLabel}}, ::
     owned = [ModelOwnedDefaultCell(2)]
     copied_owned = PlantSimEngine._private_initial_value(owned)
     @test only(copied_owned).value == 3 && only(owned).value == 2
+
+    bits = [ModelOwnedBitsCell(2)]
+    first_bits, second_bits = prepared_defaults(bits)
+    @test first_bits == second_bits == deepcopy(bits)
+    @test first_bits !== second_bits && first_bits !== bits && second_bits !== bits
+    @test only(bits).value == 2
 
     observation = (id=ObjectId((1, :Leaf, 42)), position=(0f0, -0f0), value=NaN)
     records = [observation, observation]

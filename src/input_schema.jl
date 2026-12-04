@@ -49,16 +49,14 @@ Base.@assume_effects :foldable function _shallow_status_record_field(T)
     isconcretetype(T) || return false
     T === Symbol && return true
     T === Nothing && return true
-    if T <: Union{Tuple,NamedTuple,ObjectId}
+    if T <: Union{Tuple,NamedTuple,ObjectId,Complex,Rational}
         return all(_shallow_status_record_field, fieldtypes(T))
     end
     return isprimitivetype(T) && parentmodule(T) === Core
 end
 
 function _private_initial_value(value::Array{T}) where {T}
-    # Bits values and interned symbols keep their identities under deepcopy.
-    # Other element types may provide a custom deepcopy for the whole array.
-    if isbitstype(T) || T === Symbol || (T <: NamedTuple && _shallow_status_record_field(T))
+    if _shallow_status_record_field(T)
         return copy(value)
     end
     return deepcopy(value)
