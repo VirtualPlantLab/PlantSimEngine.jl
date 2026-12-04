@@ -3309,8 +3309,12 @@ struct _ManyBindingScopeAnchor{I<:ObjectId}
 end
 Base.isequal(left::_ManyBindingScopeAnchor, right::_ManyBindingScopeAnchor) =
     left.kind === right.kind && isequal(left.id, right.id)
-Base.hash(anchor::_ManyBindingScopeAnchor, seed::UInt) = anchor.kind === :scene ?
-    hash((anchor.kind,), seed) : hash((anchor.kind, anchor.id), seed)
+function Base.hash(anchor::_ManyBindingScopeAnchor, seed::UInt)
+    # Keep the tuple key's hash when the ID can belong to several families.
+    tail = hash((), seed)
+    anchor.kind === :scene || (tail = hash(anchor.id, tail))
+    return hash(anchor.kind, tail)
+end
 
 struct _ManyBindingQueryKey{S,I<:ObjectId}
     selector::S
