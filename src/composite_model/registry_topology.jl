@@ -1198,23 +1198,7 @@ end
     object_id::ObjectId,
 )
     isnothing(identity) && return nothing
-    raw_existing = get(
-        model.status_source_owners,
-        identity,
-        nothing,
-    )
-    existing = isnothing(raw_existing) ? nothing :
-        _index_object_id(model.registry.objects, raw_existing)
-    if !isnothing(existing) && existing != object_id
-        throw(
-            ArgumentError(
-                "The same Status instance cannot be owned by model objects " *
-                "`$(_object_id_text(existing))` and `$(_object_id_text(object_id))`. Give each Object " *
-                "its own Status instance.",
-            ),
-        )
-    end
-    return nothing
+    return _check_status_owner(model.registry.objects, model.status_source_owners, identity, object_id)
 end
 
 function _set_status_source_identity!(

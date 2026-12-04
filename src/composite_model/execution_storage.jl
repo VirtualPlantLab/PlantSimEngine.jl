@@ -83,7 +83,7 @@ function _collect_call_retirement_current!(current, schema, batch)
 end
 
 function _call_retirement_current(schema::ClosedExecutionCohortSchema, batches, batch_schema)
-    current = Set{_execution_retirement_key_type(schema)}()
+    current = _object_key_set(_execution_retirement_key_type(schema))
     for batch in batches
         if isnothing(batch_schema)
             _collect_call_retirement_current!(current, schema, batch)

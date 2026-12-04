@@ -244,7 +244,7 @@ end
 function _append_prepared_raw_contexts!(contexts, model, object, application, route)
     for candidate in _prepared_status_context_ids(model, application, route, object, object.parent)
         id = _index_object_id(model.registry.objects, candidate)
-        _prepared_status_application_matches_id(model, model, application.target_matcher, id) || continue
+        _prepared_status_application_matches_id(model, model, application, id) || continue
         _prepared_status_route_matches(model, object, object.parent, application, route, id) || continue
         push!(contexts, (route.slot, id, _prepared_status_variant_slot(application, id)))
     end
@@ -498,8 +498,7 @@ Base.@constprop :none Base.@noinline function _prepared_status_destination_entry
     has_producer = false
     for candidate_id in _prepared_status_context_ids(model, application, plan, object, parent_id)
         execution_id = _index_object_id(model.registry.objects, candidate_id)
-        _prepared_status_application_matches_id(model, model,
-            application.target_matcher, execution_id) || continue
+        _prepared_status_application_matches_id(model, model, application, execution_id) || continue
         has_producer = true
         _prepared_status_route_matches(model, object, parent_id,
             application, plan, execution_id) || continue
@@ -553,8 +552,7 @@ function _prepared_status_source_route_admission(source, application, permission
         has_consumer = false
         for candidate_id in _prepared_status_context_ids(model, application, source, object, parent_id)
             consumer_id = _index_object_id(model.registry.objects, candidate_id)
-            _prepared_status_application_matches_id(model, model,
-                application.target_matcher, consumer_id) || continue
+            _prepared_status_application_matches_id(model, model, application, consumer_id) || continue
             has_consumer = true
             _prepared_status_route_matches(model, object, parent_id,
                 application, source, consumer_id) || continue
@@ -678,8 +676,7 @@ function _prepared_status_raw_destination_count(application, plan, raw, model, o
     count = 0
     for candidate_id in _prepared_status_context_ids(model, application, plan, object, parent_id)
         execution_id = _index_object_id(model.registry.objects, candidate_id)
-        _prepared_status_application_matches_id(model, model,
-            application.target_matcher, execution_id) || continue
+        _prepared_status_application_matches_id(model, model, application, execution_id) || continue
         _prepared_status_route_matches(model, object, parent_id,
             application, plan, execution_id) || continue
         variant = _prepared_status_variant_slot(application, execution_id)
@@ -702,8 +699,7 @@ function _prepared_status_raw_source_count(source, application, raw, model, obje
     count = 0
     for candidate_id in _prepared_status_context_ids(model, application, source, object, parent_id)
         consumer_id = _index_object_id(model.registry.objects, candidate_id)
-        _prepared_status_application_matches_id(model, model,
-            application.target_matcher, consumer_id) || continue
+        _prepared_status_application_matches_id(model, model, application, consumer_id) || continue
         _prepared_status_route_matches(model, object, parent_id,
             application, source, consumer_id) || continue
         variant = _prepared_status_variant_slot(application, consumer_id)

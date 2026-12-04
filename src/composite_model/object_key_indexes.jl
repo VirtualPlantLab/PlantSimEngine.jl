@@ -89,7 +89,7 @@ end
 
 Base.get(index::_ObjectKeyIndex{K,V,N}, key, default) where {K,V,N} =
     key isa K ? get(index.data, _stored_object_key(N, key), default) : default
-Base.haskey(index::_ObjectKeyIndex{K,V,N}, key) where {K,V,N} =
+Base.@nospecializeinfer @inline Base.haskey(index::_ObjectKeyIndex{K,V,N}, @nospecialize(key)) where {K,V,N} =
     key isa K && haskey(index.data, _stored_object_key(N, key))
 
 function Base.get!(make::Union{Function,Type}, index::_ObjectKeyIndex{K,V,N}, key) where {K,V,N}
@@ -141,7 +141,7 @@ function Base.push!(set::_ObjectKeySet{K,N}, key) where {K,N}
     return set
 end
 
-Base.in(key, set::_ObjectKeySet{K,N}) where {K,N} =
+Base.@nospecializeinfer @inline Base.in(@nospecialize(key), set::_ObjectKeySet{K,N}) where {K,N} =
     key isa K && _stored_object_key(N, key) in set.data
 Base.length(set::_ObjectKeySet) = length(set.data)
 

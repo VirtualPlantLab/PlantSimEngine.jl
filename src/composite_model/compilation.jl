@@ -4253,10 +4253,10 @@ function _extend_model_status_views!(
         end
     end
     for raw_id in rewired_consumer_ids
-        let object_id = _index_object_id(model.registry.objects, raw_id)
-            _foreach_object_application(compiled, object_id) do application
-                push!(affected_keys, (application.id, object_id))
-            end
+        object_id = _index_object_id(model.registry.objects, raw_id)
+        slots = _application_membership_slots(compiled, object_id)
+        for name in _application_membership_names(slots)
+            push!(affected_keys, (name, object_id))
         end
     end
 
@@ -4264,17 +4264,16 @@ function _extend_model_status_views!(
     # registered object's reference edits or a replacement header affect them.
     objects = model.registry.objects
     for raw_id in objects.changed_status_ids
-        let object_id = _index_object_id(objects, raw_id)
-            haskey(objects, object_id) || continue
-            _foreach_object_application(compiled, object_id) do application
-                key = (application.id, object_id)
-                previous_view = get(views, key, nothing)
-                isnothing(previous_view) && return nothing
-                current = Base.@inline _status_view_key_epoch_is_current(compiled.status_view_schema,
-                    application.id, previous_view, model, key::Key)
-                current || push!(affected_keys, key)
-                return nothing
-            end
+        object_id = _index_object_id(objects, raw_id)
+        haskey(objects, object_id) || continue
+        slots = _application_membership_slots(compiled, object_id)
+        for name in _application_membership_names(slots)
+            key = (name, object_id)
+            previous_view = get(views, key, nothing)
+            isnothing(previous_view) && continue
+            current = Base.@inline _status_view_key_epoch_is_current(compiled.status_view_schema,
+                name, previous_view, model, key::Key)
+            current || push!(affected_keys, key)
         end
     end
 
@@ -5241,15 +5240,9 @@ function _extend_compiled_scene(
         targets_by_application = Dict{Symbol,Vector{I}}()
         for raw_id in rewired_consumer_ids
             object_id = _index_object_id(model.registry.objects, raw_id)
-            _foreach_object_application(compiled, object_id) do application
-                push!(
-                    get!(
-                        targets_by_application,
-                        application.id,
-                        I[],
-                    ),
-                    object_id,
-                )
+            slots = _application_membership_slots(compiled, object_id)
+            for name in _application_membership_names(slots)
+                push!(get!(targets_by_application, name, I[]), object_id)
             end
         end
         for application_id in sort!(
@@ -5979,27 +5972,25 @@ function _application_default_schemas(application, kind)
         _read_application_defaults(model, kind, _application_ports(application))
 end
 @inline _with_application_defaults(f::F, application, object_id, defaults::NamedTuple,
-    kind, args::Vararg{Any,N}) where {F,N} = f(defaults, args...)
+    kind) where {F} = f(defaults, object_id)
 @inline function _with_application_defaults(f::F, application, object_id,
-    cache::IdDict{AbstractModel,NamedTuple}, kind, args::Vararg{Any,N},
-) where {F,N}
+    cache::IdDict{AbstractModel,NamedTuple}, kind,
+) where {F}
     return Base.@inline _with_application_variant(_call_configured_defaults,
-        application, object_id, f, cache, kind, args...)
+        application, object_id, f, cache, kind, object_id)
 end
-@inline function _call_configured_defaults(model, ports, f::F, cache, kind,
-    args::Vararg{Any,N},
-) where {F,N}
+@inline function _call_configured_defaults(model, ports, f::F, cache, kind, object_id) where {F}
     return _with_configured_defaults(f, model, ports, cache, kind,
-        _variant_defaults_type(ports, kind), args...)
+        _variant_defaults_type(ports, kind), object_id)
 end
 @inline function _with_configured_defaults(f::F, model, ports, cache, kind, ::Type{S},
-    args::Vararg{Any,N},
-) where {F,S<:NamedTuple,N}
+    object_id,
+) where {F,S<:NamedTuple}
     schema = get!(cache, model) do
         _read_application_defaults(model, kind, ports)
     end
     schema isa S || throw(ArgumentError("A model default schema changed after preparation."))
-    return f(schema::S, args...)
+    return f(schema::S, object_id)
 end
 
 _application_ports(application::CompiledModelApplication) = getfield(application, :plan).ports
@@ -7087,8 +7078,8 @@ function _stage_model_output_statuses!(statuses, model, applications, applicatio
         Base.@inline _with_model_application(applications_by_id, partial) do application
             schemas = _application_default_schemas(application, Val(:outputs))
             routing = output_routing(application.spec)
-            for object_id in application.target_ids
-                Base.@inline _with_application_defaults(application, object_id, schemas, Val(:outputs)) do defaults
+            for id in application.target_ids
+                Base.@inline _with_application_defaults(application, id, schemas, Val(:outputs)) do defaults, object_id
                     preparation = _status_preparation_for_object!(
                         recipes,
                         recipe_order,
@@ -8087,7 +8078,7 @@ function _prepare_model_input_statuses_batched!(
     recipe_order = I[]
     record_conversions = !_no_status_conversion(model.status_conversion)
     conversion_records = record_conversions ? Dict{Any,Any}() : model.status_conversion_records
-    default_status_updates = Dict{Tuple{I,Symbol},Bool}()
+    default_status_updates = _object_key_index(Tuple{I,Symbol}, Bool)
     # Keep optional telemetry local until the staged status transaction succeeds.
     input_default_rewrites_avoided = isnothing(performance) ? nothing : Ref(0)
     context = (; model, recipes, recipe_order, final_references,
@@ -8096,8 +8087,8 @@ function _prepare_model_input_statuses_batched!(
         Base.@inline _with_model_application(applications_by_id, partial) do application
             _model_input_names(application)
             schemas = _application_default_schemas(application, Val(:inputs))
-            for object_id in application.target_ids
-                Base.@inline _with_application_defaults(application, object_id, schemas, Val(:inputs)) do defaults
+            for id in application.target_ids
+                Base.@inline _with_application_defaults(application, id, schemas, Val(:inputs)) do defaults, object_id
                     preparation = _status_preparation_for_object!(
                         recipes, recipe_order, model, object_id)
                     selected = (; context..., application_id=application.id, object_id)
@@ -9772,6 +9763,13 @@ function _application_membership_slots(compiled::CompiledCompositeModel, object_
     index = compiled.applications_by_object
     id = _index_object_id(index, object_id)
     return ApplicationMembershipSlots(compiled.applications_by_id, get(index, id, ()))
+end
+
+# The reverse index can also serve consumers that only need application names.
+# Each slot is local to this catalog, including partial application catalogs.
+function _application_membership_names(slots::ApplicationMembershipSlots)
+    names = keys(slots.applications)
+    return (names[slot] for slot in slots)
 end
 
 # Consume metadata inside its exact schema branch. Runtime Symbols select

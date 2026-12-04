@@ -1761,14 +1761,14 @@ end
 function _prepared_status_application_matches(model, object, parent_id, application)
     id = _index_object_id(model.registry.objects, object.id)
     topology = _prepared_status_topology(model, object, id, parent_id)
-    matcher = application.target_matcher
     if topology isa _PreparedStatusObjectTopology
-        return Base.@inline _prepared_status_application_matches_id(model, topology, matcher, id)
+        return Base.@inline _prepared_status_application_matches_id(model, topology, application, id)
     end
-    return Base.@inline _prepared_status_application_matches_id(model, model, matcher, id)
+    return Base.@inline _prepared_status_application_matches_id(model, model, application, id)
 end
 
-function _prepared_status_application_matches_id(model, topology, matcher, id)
+function _prepared_status_application_matches_id(model, topology, application, id)
+    matcher = application.target_matcher
     _prepared_status_scope_is_current(model, topology, matcher.scope, nothing) || return false
     return _selector_matches_object_id(topology, matcher, id, nothing, false, nothing, false)
 end

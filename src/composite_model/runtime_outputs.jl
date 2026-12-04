@@ -3844,6 +3844,14 @@ function _model_execution_batches_with_publication(env_bindings, application, me
     return (batches=batches,batches_constructed=batches_constructed)
 end
 
+# Preserve the binding's ID domain even when all selected values happen to
+# belong to one family, or when an application has no matching target.
+function _call_target_ids_for_application(binding, application)
+    return filter(binding.callee_object_ids) do id
+        _call_binding_target_matches(binding, application, id)
+    end
+end
+
 function _compiled_call_execution_batches(
     compiled::CompiledCompositeModel, env_bindings::CompiledEnvironmentBindings,
     binding, temporal_streams, output_retention, constants;
@@ -3857,8 +3865,7 @@ function _compiled_call_execution_batches(
     for application_id in binding.callee_application_ids
         _with_call_batch_application(compiled, application_id, batch_schema) do application
             application_schema = _call_batch_schema_for_application(batch_schema,application)
-            current_ids = [object_id for object_id in binding.callee_object_ids
-                if _call_binding_target_matches(binding,application,object_id)]
+            current_ids = _call_target_ids_for_application(binding, application)
             refreshed = Base.@inline refresh_cohort_membership!(cohorts, application.id,
                 current_ids, nothing, nothing, owner, admission) do object_id, previous_target
                 _compiled_model_execution_target_from_previous(previous_target,
@@ -4378,8 +4385,7 @@ function _extend_execution_target_call_batches_by_prefix!(
                 batches = _execution_call_batches_for_application(schema, application_schema,
                     execution_batches, application_id)
                 isempty(batches) && return false
-                current_ids = [object_id for object_id in binding.callee_object_ids
-                    if _call_binding_target_matches(binding, application, object_id)]
+                current_ids = _call_target_ids_for_application(binding, application)
                 # Preserve the existing ordered-prefix algorithm. Only the
                 # count leaves each admitted concrete batch operation.
                 existing_count = 0
@@ -7535,23 +7541,17 @@ function _refresh_simulation_runtime!(simulation::Simulation)
             lifecycle_delta(model).full_environment || !environment_delta_covers_runtime ?
             nothing :
             copy(lifecycle_delta(model).environment_dirty_ids)
-        changed_environment_target_ids = Set{Tuple{Symbol,ObjectId}}()
+        changed_environment_target_ids = empty(simulation.compiled.changed_execution_target_ids)
         changed_environment_application_ids = if isnothing(dirty_environment_object_ids)
             nothing
         else
             application_ids = Set{Symbol}()
             for dirty_object_id in dirty_environment_object_ids
-                # The lifecycle set can contain heterogeneous IDs. Capture the
-                # canonical index's identity schema inside this query instead
-                # of an existential ObjectId in the application callback.
-                let object_id = _index_object_id(
-                    simulation.compiled.applications_by_object,
-                    dirty_object_id,
-                )
-                    _foreach_object_application(simulation.compiled, object_id) do application
-                        push!(application_ids, application.id)
-                        push!(changed_environment_target_ids, (application.id, object_id))
-                    end
+                object_id = _index_object_id(simulation.compiled.applications_by_object, dirty_object_id)
+                memberships = _application_membership_slots(simulation.compiled, object_id)
+                for name in _application_membership_names(memberships)
+                    push!(application_ids, name)
+                    push!(changed_environment_target_ids, (name, object_id))
                 end
             end
             application_ids

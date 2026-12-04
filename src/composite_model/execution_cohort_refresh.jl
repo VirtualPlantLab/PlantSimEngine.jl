@@ -374,8 +374,13 @@ function refresh_cohort_membership!(build_target::F, store::ExecutionCohortStore
         end
         remove_cohort_target!(store, application_id, object_id; owner, schema)
     end
-    for (object_id, target) in staged_targets
+    for row in eachindex(staged_targets)
+        target = staged_targets[row][2]
         changed = _with_execution_cohort_target(schema, target) do accepted
+            # The closed staging step admitted the identity and payload together.
+            # Capturing a row number keeps mixed ID types out of the callback type.
+            id = staged_targets[row][1]
+            object_id = schema isa ClosedExecutionCohortSchema ? id::typeof(accepted.object_id) : id
             cohort = _execution_cohort(store, owner, application_id, typeof(accepted))
             old_location = cohort_location(store, application_id, object_id; owner)
             return _with_execution_cohort_location(schema, store, old_location, owner, application_id, object_id) do admitted

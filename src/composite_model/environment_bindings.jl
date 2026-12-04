@@ -168,9 +168,8 @@ function _update_model_environment_indices_for_objects!(
     application_ids = Set{Symbol}()
     for dirty_id in dirty_object_ids
         object_id = _index_object_id(cached.targets_by_object, dirty_id)
-        _foreach_object_application(compiled, object_id) do application
-            push!(application_ids, application.id)
-        end
+        slots = _application_membership_slots(compiled, object_id)
+        union!(application_ids, _application_membership_names(slots))
         for target in get(cached.targets_by_object, object_id, ())
             push!(application_ids, target[1])
         end
@@ -1053,12 +1052,7 @@ function _refresh_environment_bindings_for_objects(
         current_applications = _application_membership_slots(compiled, object_id)
         previous_targets = get(cached.targets_by_object, object_id, empty_targets)
         isempty(current_applications) && isempty(previous_targets) && continue
-        current_application_ids = Set{Symbol}()
-        for slot in current_applications
-            _with_metadata_entry(current_applications.applications, slot) do application
-                push!(current_application_ids, application.id)
-            end
-        end
+        current_application_ids = Set{Symbol}(_application_membership_names(current_applications))
         for target in previous_targets
             target[1] in current_application_ids ||
                 push!(stale_targets, target)

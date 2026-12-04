@@ -152,16 +152,20 @@ end
 _registered_object_status(store::ObjectFamilyStore, id::ObjectId) =
     _object_family_status_at(store.catalog, _require_object_location(store, id))
 
+# Source and canonical statuses have separate owner tables with the same
+# identity rule. An unclaimed status is available to the requesting object.
+@inline function _check_status_owner(store, owners, identity, object_id)
+    existing = _index_object_id(store, get(owners, identity, object_id))
+    existing == object_id && return nothing
+    throw(ArgumentError(
+        "The same Status instance cannot be owned by model objects " *
+        "`$(_object_id_text(existing))` and `$(_object_id_text(object_id))`. Give each Object its own Status instance.",
+    ))
+end
+
 function _validate_object_family_status_owner!(store::ObjectFamilyStore, status, id)
     status isa Status || return nothing
-    existing = get(store.status_owners, _status_identity(status), nothing)
-    if !isnothing(existing) && existing != id
-        throw(ArgumentError(
-            "The same Status instance cannot be owned by model objects " *
-            "`$(_object_id_text(existing))` and `$(_object_id_text(id))`. Give each Object its own Status instance.",
-        ))
-    end
-    return nothing
+    return _check_status_owner(store, store.status_owners, _status_identity(status), id)
 end
 
 function _forget_object_family_status!(store::ObjectFamilyStore, status, id)
