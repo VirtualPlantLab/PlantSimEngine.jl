@@ -13,4 +13,5 @@ PlantSimEngine = {path = "../../.."}
 
 [compat]
 Libiconv_jll = "=1.18.0"
+MultiScaleTreeGraph = "0.16.1"
 julia = "1.13"

@@ -8,7 +8,7 @@ function prepare_tree_birth()
     return PSE._with_object_id_domain(model, PSE.ObjectId{Int})
 end
 
-const TREE_BIRTH = isdefined(MTG, :prepare_node_edits) ? prepare_tree_birth() : nothing
+const TREE_BIRTH = prepare_tree_birth()
 
 function check_tree_birth!(model)
     root = PSE.source_node(model, 1)

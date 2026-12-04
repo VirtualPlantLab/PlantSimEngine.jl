@@ -92,7 +92,6 @@ end
 function (@main)(args)
     length(args)==1 || return 2
     if only(args) == "tree"
-        isnothing(TREE_BIRTH) && return 2
         return check_tree_birth!(TREE_BIRTH) ? 0 : 1
     end
     neighbours=parse(Int,args[1])
