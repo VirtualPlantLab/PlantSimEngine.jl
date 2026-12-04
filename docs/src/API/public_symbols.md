@@ -31,8 +31,8 @@ explains the functions and their requirements in detail.
 - Choosing the number of objects: `One`, `OptionalOne`, `Many`.
 - Choosing where to look and how objects are connected: `SceneScope`, `Self`, `Subtree`, `SelfPlant`, `Ancestor`,
   `Scope`, `Relation`.
-- Label criteria are selector keywords: `kind`, `species`, `scale`, and
-  `name`.
+- Select groups with `kind`, `species`, or `scale`. Select a particular
+  object by its stable ID, for example `One(id=101)`.
 - Finding objects and their identifiers: `object_id`, `object_ids`, `model_objects`,
   `resolve_object_ids`, `resolve_objects`.
 - Object data: `geometry`, `position`, `bounds`.
