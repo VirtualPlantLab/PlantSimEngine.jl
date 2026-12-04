@@ -1693,7 +1693,7 @@ end
 function _prepared_status_object_labels(model, object, parent_id)
     instance = isnothing(parent_id) ? nothing : _instance_for_object(model, parent_id)
     labels = _instance_object_labels(object, instance)
-    return (scale=object.scale, kind=labels.kind, species=labels.species, id=object.id)
+    return (scale=object.scale, kind=labels.kind, species=labels.species)
 end
 
 function _prepared_status_topology(model, object, id, parent_id)

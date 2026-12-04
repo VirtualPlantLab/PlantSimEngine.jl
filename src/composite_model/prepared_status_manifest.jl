@@ -729,8 +729,7 @@ function _prepared_status_raw_source_total(recipe, raw, model, object, topology)
     return total
 end
 
-function _prepared_status_raw_matches(raw, recipe, model, object, topology, labels)
-    raw.labels === (labels.scale, labels.kind, labels.species) || return false
+function _prepared_status_raw_matches(raw, recipe, model, object, topology)
     _prepared_status_raw_membership_matches(recipe, raw, model, object, topology) || return false
     _prepared_status_raw_destination_total(recipe,
         raw, model, object, topology) == length(raw.destinations) || return false
@@ -779,7 +778,8 @@ _object_birth_recipe(manifest, object) = get(manifest.birth_recipes, object.scal
     allowed && return nothing
     for raw in recipe.raw_families
         labels = _prepared_status_object_labels(model, object, parent_id)
-        _prepared_status_raw_matches(raw, recipe, model, object, topology, labels) || continue
+        raw.labels === (labels.scale, labels.kind, labels.species) || continue
+        _prepared_status_raw_matches(raw, recipe, model, object, topology) || continue
         _prepared_status_source_allowed(recipe, model, object, topology, references, raw) && return nothing
     end
     throw(ArgumentError("Status reference classes are incompatible with this prepared object configuration/raw family."))
