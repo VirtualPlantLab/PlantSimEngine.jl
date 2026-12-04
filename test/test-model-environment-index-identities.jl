@@ -123,7 +123,7 @@ index_trace(events) = [
 struct ApplicationIDCollector
     ids::Vector{Symbol}
 end
-(collector::ApplicationIDCollector)(application) = push!(collector.ids, application.id)
+(collector::ApplicationIDCollector)(application, _) = push!(collector.ids, application.id)
 
 @testset "environment backend admission preserves discovery and index callback order" begin
     observed = index_discovery_fixture(true)
@@ -288,7 +288,7 @@ end
         @test model.environment_binding_cache === owner
         @test only(retargeted.applications_by_id[:other].target_ids) === ObjectId(:root)
         current_ids = Symbol[]
-        PSE._foreach_object_application(retargeted, ObjectId(:other)) do application
+        PSE._foreach_object_application(retargeted, ObjectId(:other)) do application, _
             push!(current_ids, application.id)
         end
         @test isempty(current_ids)

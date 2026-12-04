@@ -4498,7 +4498,7 @@ function _prepare_structural_compiled_delta(
     changed_application_ids = Set{Symbol}()
     applications_by_object = compiled.applications_by_object
     for object_id in dirty
-        _foreach_object_application(compiled, object_id) do application
+        _foreach_object_application(compiled, object_id) do application, object_id
             found, position = _sorted_object_id_position(
                 application.target_ids,
                 object_id,
@@ -6351,7 +6351,7 @@ function _validate_model_writers_for_objects!(
     manual_application_ids = compiled.scenario_plan.manual_application_ids
     for raw_id in object_ids
         object_id = _index_object_id(objects, raw_id)
-        _foreach_object_application(compiled, object_id) do application
+        _foreach_object_application(compiled, object_id) do application, object_id
             application.id in manual_application_ids && return nothing
             for variable in _model_canonical_output_names(application)
                 push!(get!(groups, (object_id, variable), Tuple{Int,Symbol}[]),
@@ -9848,7 +9848,7 @@ end
 function _foreach_object_application(f::F, compiled::CompiledCompositeModel, object_id::ObjectId) where {F}
     slots = _application_membership_slots(compiled, object_id)
     for slot in slots
-        _with_metadata_entry(f, slots.applications, slot)
+        _with_metadata_entry(f, slots.applications, slot, object_id)
     end
     return nothing
 end

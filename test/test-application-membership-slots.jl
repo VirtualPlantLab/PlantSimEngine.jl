@@ -32,7 +32,8 @@ end
         @test collect(view) == collect(1:6)
         @test eltype(view) === Int
         seen = Tuple{Symbol,Int}[]
-        PSE._foreach_object_application(compiled, id) do application
+        PSE._foreach_object_application(compiled, id) do application, object_id
+            @test object_id === id
             push!(seen, (application.id, application.slot))
         end
         @test seen == [(application.id, application.slot) for application in compiled.applications]
