@@ -55,19 +55,25 @@ function _execution_membership_run_has_cohort(membership, index, cohort)
     end
 end
 
+function _append_execution_membership_run!(membership, position, location)
+    runs = membership.runs
+    if !isempty(runs) && _execution_membership_run_has_cohort(membership, length(runs), location.cohort)
+        _with_execution_membership_run(membership, length(runs)) do rows
+            push!(rows.indices, location.row)
+        end
+    else
+        push!(runs, _execution_cohort_rows(membership.store, location.cohort, Int[location.row]))
+        push!(membership.run_starts, position)
+    end
+    return nothing
+end
+
 function _insert_execution_membership_row!(membership, position, object_id, location)
     count = length(membership.object_ids)
     runs = membership.runs
     starts = membership.run_starts
     if isempty(runs) || position == count + 1
-        if !isempty(runs) && _execution_membership_run_has_cohort(membership, length(runs), location.cohort)
-            _with_execution_membership_run(membership, length(runs)) do rows
-                push!(rows.indices, location.row)
-            end
-        else
-            push!(runs, _execution_cohort_rows(membership.store, location.cohort, Int[location.row]))
-            push!(starts, position)
-        end
+        _append_execution_membership_run!(membership, position, location)
     else
         run_index = searchsortedlast(starts, position)
         indices, same_cohort = _with_execution_membership_run(membership, run_index) do rows
@@ -415,10 +421,10 @@ function refresh_cohort_membership!(build_target::F, store::ExecutionCohortStore
             location = cohort_location(store, application_id, object_id; owner)
             isnothing(location) && throw(ArgumentError("An admitted target is missing its execution cohort location."))
             _with_execution_cohort_location(schema, store, location, owner, application_id, object_id) do admitted
-                _insert_execution_membership_row!(
-                    membership, length(membership.object_ids) + 1, object_id, admitted,
-                )
+                _append_execution_membership_run!(membership, length(membership.object_ids) + 1, admitted)
+                push!(membership.locations, admitted)
             end
+            push!(membership.object_ids, object_id)
         end
         for index in eachindex(membership.runs)
             _with_execution_membership_run(membership, index) do rows

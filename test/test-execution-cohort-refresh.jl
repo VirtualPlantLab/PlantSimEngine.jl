@@ -328,3 +328,23 @@ end
     large = minimum(execution_refresh_append_allocations(4096) for _ in 1:2)
     @test large <= small + 4096
 end
+
+struct EquivalentCohortId
+    slot::Int
+    label::Symbol
+end
+Base.:(==)(a::ObjectId{EquivalentCohortId}, b::ObjectId{EquivalentCohortId}) = a.value.slot == b.value.slot
+Base.hash(id::ObjectId{EquivalentCohortId}, seed::UInt) = hash(id.value.slot, seed)
+
+@testset "Initial membership retains the requested identity" begin
+    requested = ObjectId(EquivalentCohortId(1, :selection))
+    built = ObjectId(EquivalentCohortId(1, :target))
+    target = ExecutionRefreshTestTarget(built, Status(value=1.0), Ref(0))
+    store = PlantSimEngine.ExecutionCohortStore()
+    result = PlantSimEngine.refresh_cohort_membership!(
+        (id, previous) -> target, store, :growth, [requested], nothing,
+    )
+    @test requested == built && requested !== built
+    @test only(result.membership.object_ids) === requested
+    @test only(only(result.membership.runs)).object_id === built
+end
