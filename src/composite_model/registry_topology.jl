@@ -1535,11 +1535,12 @@ end
     if !isnothing(parent_id) && !haskey(registry.objects, parent_id)
         error("No model object with id `$(_object_id_text(parent_id))`.")
     end
-    return _register_object_status!(model, object, id, parent_id, status_values_materialized)
+    return _register_object_status!(model, object, parent_id, status_values_materialized)
 end
 
 function _register_object_status!(model::CompositeModel, object::Object,
-    id, parent_id, status_values_materialized::Bool)
+    parent_id, status_values_materialized::Bool)
+    id = object.id::keytype(model.registry.objects)
     source_status = object.status
     source_status isa Union{Nothing,Status} || throw(ArgumentError(
         "Initial object status must be a Status or nothing."))
