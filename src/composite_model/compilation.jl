@@ -6996,7 +6996,8 @@ function _apply_status_recipes!(
         recipe = recipes[object_id]
         recipe.changed || continue
         status = _finish_canonical_status_recipe!(recipe)
-        _replace_model_object_status!(model, object_id, status)
+        # The first loop admitted the staged cells before any recipe was committed.
+        _replace_model_object_status!(model, _model_object(model, object_id), status, Val(true))
         _runtime_performance_count!(
             performance,
             :lifecycle_binding_refresh_status_recipe_materializations,
@@ -7034,7 +7035,8 @@ end
     status = getfield(object, :status)
     if isnothing(status)
         replacement = Base.@inline _new_prepared_status(S, nothing)
-        status = _replace_model_object_status!(model, object, replacement)
+        # This freshly allocated header contains no initial references.
+        status = _replace_model_object_status!(model, object, replacement, Val(true))
     end
     status isa Status || _invalid_object_status(object_id, nameof(typeof(status)))
     status isa S || throw(ArgumentError(

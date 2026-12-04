@@ -1232,7 +1232,8 @@ function _replace_model_object_status!(
     model::CompositeModel,
     object::Object,
     status,
-)
+    ::Val{ADMITTED}=Val(false),
+) where {ADMITTED}
     (isnothing(status) || status isa Status) || error(
         "Model object `$(_object_id_text(object.id))` status must be a `Status` or `nothing`, " *
         "got `$(typeof(status))`.",
@@ -1242,9 +1243,11 @@ function _replace_model_object_status!(
     object_id = object.id::keytype(store)
     source_identity = isnothing(status) ? nothing : _status_identity(status)
     _validate_status_source_identity_available!(model, source_identity, object_id)
-    raw_parent = object.parent
-    parent_id = isnothing(raw_parent) ? nothing : _index_object_id(store, raw_parent)
-    _validate_prepared_initial_status(model, object, status, parent_id)
+    if !ADMITTED
+        raw_parent = object.parent
+        parent_id = isnothing(raw_parent) ? nothing : _index_object_id(store, raw_parent)
+        _validate_prepared_initial_status(model, object, status, parent_id)
+    end
     return Base.@inline _with_prepared_canonical_status_type(model, object, object_id, status, source_identity) do S, object, object_id, source, identity
         admitted = isnothing(source) ? nothing : _new_prepared_status(S, source)
         _store_object_family_row!(store, object, object_id, admitted)
