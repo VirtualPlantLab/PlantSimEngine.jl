@@ -226,7 +226,9 @@ simulation = Compilation.prepare(model; growth=true,
 
 The trailing comma makes this a tuple containing one ID type. It covers
 different plant names, organ labels such as `:Leaf` and `:Internode`, and
-every integer slot. Each object's scale selects the models that apply to it.
+every integer slot. With numeric plant IDs, a leaf such as `(1, :Leaf, 7)`
+uses `Tuple{Int,Symbol,Int}`. Each object's scale selects the models that
+apply to it.
 Once the leaf exists, select it with `One(id=ObjectId((:palm, :Leaf, 1)))`.
 The MTG example above uses integer IDs for both the plant and its leaves, so
 its preparation already knows their type.

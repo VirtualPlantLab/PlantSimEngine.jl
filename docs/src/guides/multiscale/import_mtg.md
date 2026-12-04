@@ -98,6 +98,12 @@ read the live value through their usual input bindings.
 Use a key such as `tag` for field notes. The default MTG adapter uses
 `kind` and `species` to select model objects, and `name` for display.
 
+`add_organ!` records the birth in both the source MTG and the simulation.
+`remove_object!` removes a simulation object and its association with the
+source node. `reparent_object!` changes an object's parent in the simulation.
+A geometry calculation that traverses the source MTG after pruning or
+grafting also needs the corresponding edit on that tree.
+
 ### Grow an MTG in a native application
 
 Native growth needs both tree-edit preparation and the application-specific
