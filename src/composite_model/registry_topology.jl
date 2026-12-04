@@ -1792,9 +1792,9 @@ function reparent_object!(model::CompositeModel, id, new_parent)
         parent_id
     end
     old_ancestors_by_object = Dict{ObjectId,Tuple}()
-    for descendant_id in descendant_ids
-        get!(old_ancestors_by_object, descendant_id) do
-            Tuple(_object_ancestor_ids(model.registry, descendant_id))
+    for i in eachindex(descendant_ids)
+        get!(old_ancestors_by_object, descendant_ids[i]) do
+            Tuple(_object_ancestor_ids(model.registry, descendant_ids[i]))
         end
     end
     old_parent_id = _unlink_from_parent!(model, object, root_id)
