@@ -564,3 +564,61 @@ end
     saved.window[1] = reference.window[1] = 15
     @test saved.shape == reference.shape && live.data == 1:4
 end
+
+function Base.deepcopy_internal(source::Base.RefValue{BoundarySnapshotSample}, memo::IdDict)
+    haskey(memo, source) && return memo[source]::Base.RefValue{BoundarySnapshotSample}
+    copy = Ref{BoundarySnapshotSample}()
+    memo[source] = copy
+    isassigned(source) && (copy[] = boundary_sample(boundary_value(source[])))
+    return copy
+end
+
+@testset "final state honors model-defined Ref copies and Julia scalar semantics" begin
+    empty!(boundary_sample_store)
+    initial = boundary_sample(0.0)
+    status = Status(primary=Ref(initial), alias=Ref(initial), scalar=initial)
+    simulation = run!(CompositeModel(Object(:sample; status)); steps=0, outputs=:none)
+    live = model_status(simulation, :sample)
+    sample = boundary_sample(2.5)
+    live.primary = Ref(sample)
+    live.alias = live.primary
+    live.scalar = sample
+    oracle = deepcopy((primary=live.primary, alias=live.alias, scalar=live.scalar))
+    snapshot = final_state(simulation, :sample)
+    boundary_sample_store[sample.slot] = 9.0
+    @test snapshot.primary === snapshot.alias
+    @test oracle.primary === oracle.alias
+    @test snapshot.primary !== live.primary
+    @test boundary_value(snapshot.primary[]) == boundary_value(oracle.primary[]) == 2.5
+    @test snapshot.scalar === oracle.scalar === deepcopy(sample) === sample
+    @test boundary_value(snapshot.scalar) == 9.0
+end
+
+struct BoundarySamplePublication <: AbstractBoundary_Mutable_SourceModel end
+PlantSimEngine.inputs_(::BoundarySamplePublication) = NamedTuple()
+PlantSimEngine.outputs_(::BoundarySamplePublication) = (
+    local_samples=BoundarySnapshotSample[], leaf_samples=Distributed(Default(BoundarySnapshotSample[])),
+)
+function PlantSimEngine.run!(::BoundarySamplePublication, status, environment, constants, context)
+    targets = output_targets(context, (:leaf_samples,))
+    @test only(object_ids(targets)) == ObjectId(:leaf)
+    status.local_samples = [boundary_sample(2.5)]
+    targets.columns.leaf_samples[1] = [boundary_sample(7.5)]
+    return nothing
+end
+
+@testset "published plant and leaf histories retain model-owned samples" begin
+    empty!(boundary_sample_store)
+    writer = ModelSpec(BoundarySamplePublication(); name=:writer, on=One(id=:plant),
+        outputs_to=(OutputTo(Many(Subtree(); scale=:Leaf); vars=(:leaf_samples,)),))
+    model = CompositeModel(Object(:plant), Object(:leaf; scale=:Leaf, parent=:plant);
+        applications=(writer,))
+    sim = run!(model; steps=1, outputs=:all)
+    for (id, variable, expected) in ((:plant, :local_samples, 2.5), (:leaf, :leaf_samples, 7.5))
+        live = only(getproperty(model_status(sim, id), variable))
+        @test boundary_value(live) == expected
+        boundary_sample_store[live.slot] = -1.0
+        time, samples = only(outputs(sim)[(:writer, ObjectId(id), variable)])
+        @test time == 1.0 && boundary_value(only(samples)) == expected
+    end
+end

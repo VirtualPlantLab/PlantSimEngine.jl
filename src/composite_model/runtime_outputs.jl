@@ -1561,6 +1561,10 @@ outputs(sim::Simulation) = sim.temporal_streams
 @inline _snapshot_value(value, memo) =
     isbitstype(typeof(value)) ? value : Base.deepcopy_internal(value, memo)::typeof(value)
 
+_snapshot_storage_element(::Type{T}) where {T} = _shallow_status_record_field(T)
+_snapshot_storage_element(::Type{Base.RefValue{T}}) where {T} = _snapshot_storage_element(T)
+_snapshot_storage_element(::Type{Array{T,N}}) where {T,N} = _snapshot_storage_element(T)
+
 # Follow the deepcopy memo order while retaining the prepared container types.
 # The array wrapper is recorded before its backing memory, so recursive values
 # and arrays sharing that memory keep their existing alias relationships.
@@ -1582,10 +1586,6 @@ outputs(sim::Simulation) = sim.temporal_streams
         return result
     end
 
-    _snapshot_storage_element(::Type{T}) where {T} = _shallow_status_record_field(T)
-    _snapshot_storage_element(::Type{Base.RefValue{T}}) where {T} = _snapshot_storage_element(T)
-    _snapshot_storage_element(::Type{Array{T,N}}) where {T,N} = _snapshot_storage_element(T)
-
     function _snapshot_value(value::Array{T,N}, memo) where {T,N}
         # Application-defined array copies can own data outside the Julia object graph.
         _snapshot_storage_element(T) || return Base.deepcopy_internal(value, memo)::Array{T,N}
@@ -1604,6 +1604,10 @@ outputs(sim::Simulation) = sim.temporal_streams
 end
 
 function _snapshot_value(value::Base.RefValue{T}, memo) where {T}
+    if !_snapshot_storage_element(T)
+        copied = Base.@inline Base.deepcopy_internal(value, memo)
+        return copied::Base.RefValue{T}
+    end
     haskey(memo, value) && return memo[value]::Base.RefValue{T}
     result = Base.RefValue{T}()
     memo[value] = result
