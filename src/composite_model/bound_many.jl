@@ -50,6 +50,7 @@ function _new_bound_many(ids::I, values::V) where {
 end
 
 function _validate_bound_many_ids(ids)
+    has_order_ties = false
     for index in (firstindex(ids) + 1):lastindex(ids)
         previous = ids[index - 1]
         current = ids[index]
@@ -59,13 +60,17 @@ function _validate_bound_many_ids(ids)
                 "`$(current)`.",
             ),
         )
-        _object_id_isless(previous, current) || throw(
+        _object_id_isless(previous, current) && continue
+        _object_id_isless(current, previous) && throw(
             ArgumentError(
                 "BoundMany object identities must use compiled ObjectId order; " *
                 "`$(previous)` must sort before `$(current)`.",
             ),
         )
+        has_order_ties = true
     end
+    has_order_ties && !allunique(ids) &&
+        throw(ArgumentError("BoundMany object identities must be unique."))
     return ids
 end
 

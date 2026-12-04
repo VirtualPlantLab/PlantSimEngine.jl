@@ -3066,6 +3066,16 @@ function _sorted_object_id_position(ids, object_id::ObjectId)
             upper = middle - 1
         end
     end
+    return _object_id_in_sorted_tie(ids, object_id, lower)
+end
+
+# The caller has found the lower bound. Only the equal-order keys can match.
+function _object_id_in_sorted_tie(ids, object_id, lower)
+    for index in lower:lastindex(ids)
+        candidate = @inbounds ids[index]
+        isequal(candidate, object_id) && return (true, index)
+        _object_id_isless_in(eltype(ids), object_id, candidate) && break
+    end
     return (false, lower)
 end
 
@@ -3675,7 +3685,7 @@ function _prepare_added_many_sources(
     # selector's stable order and, critically, keeps the carrier already installed in
     # the consumer status. Non-monotonic explicit IDs use the general rebuild path.
     if !isempty(binding.source_ids) &&
-       !_object_id_isless(last(binding.source_ids), first(new_source_ids))
+       !_object_id_isless_in(eltype(new_source_ids), last(binding.source_ids), first(new_source_ids))
         return nothing
     end
 
@@ -4331,8 +4341,8 @@ function _append_added_many_call_targets!(
     # Monotonically increasing lifecycle IDs preserve the selector's compiled
     # stable order. Explicit non-monotonic IDs use the general rebuild path.
     if !isempty(binding.callee_object_ids) &&
-       !_object_id_isless(
-        last(binding.callee_object_ids),
+       !_object_id_isless_in(
+        eltype(new_target_ids), last(binding.callee_object_ids),
         first(new_target_ids),
     )
         return nothing
@@ -4448,14 +4458,7 @@ function _sorted_object_ids_intersect_set(sorted_ids, ids::AbstractSet)
         end
     else
         for object_id in ids
-            # Different identities can compare equal in the sort order.
-            # Find the first one, then check exact membership within the tie.
-            start = searchsortedfirst(sorted_ids, object_id; lt=_object_id_isless)
-            for index in start:lastindex(sorted_ids)
-                candidate = @inbounds sorted_ids[index]
-                isequal(candidate, object_id) && return true
-                _object_id_isless(object_id, candidate) && break
-            end
+            first(_sorted_object_id_position(sorted_ids, object_id)) && return true
         end
     end
     return false
@@ -7454,7 +7457,7 @@ function _index_model_output_destination_ids(
     for key in merged_keys
         destination_ids = index[key]
         _sort_object_ids!(destination_ids)
-        unique!(destination_ids)
+        _unique_object_ids!(destination_ids)
     end
     return index
 end
@@ -7580,7 +7583,7 @@ function _resolve_incremental_model_output_addition!(
     isempty(destination_ids) && return true
     _sort_object_ids!(destination_ids)
     if !isempty(previous_ids) &&
-       !_object_id_isless(last(previous_ids), first(destination_ids))
+       !_object_id_isless_in(eltype(previous_ids), last(previous_ids), first(destination_ids))
         return false
     end
     _resolve_producer_destinations!(application, plan, model,

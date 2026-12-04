@@ -5890,7 +5890,7 @@ function _call_target_object_ids(model::CompositeModel, objects)
                 objects : (objects,)
     I = keytype(model.registry.objects)
     ids = I[object_id(model, object)::I for object in requested]
-    return unique!(ids)
+    return _unique_object_ids!(ids)
 end
 
 mutable struct _TargetedApplicationSet{A,B}

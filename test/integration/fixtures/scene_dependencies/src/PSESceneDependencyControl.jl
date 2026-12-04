@@ -15,9 +15,11 @@ const GROWTH = prepare_growth()
 
 const SCENE = PSE._with_object_id_domain(PSE.CompositeModel(
     PSE.Object(:scene; scale=:Scene, kind=:scene),
-    PSE.Object(:crown_1; scale=:Crown, kind=:crown, parent=:scene),
-    PSE.Object(:crown_2; scale=:Crown, kind=:crown, parent=:scene),
-), PSE.ObjectId{Symbol})
+    PSE.Object(:crown_1; scale=:Crown, kind=:crown, species=:merisier, parent=:scene),
+    PSE.Object(:crown_2; scale=:Crown, kind=:crown, species=:merisier, parent=:scene),
+    PSE.Object(1; scale=:Plant, species=:merisier, parent=:scene),
+    PSE.Object((1, :Leaf, 1); scale=:Leaf, species=:merisier, parent=1),
+))
 const CROWNS = PSE.Many(PSE.SceneScope(); scale=:Crown, kind=:crown,
     id=(:crown_1, :crown_2), process=:crown_process)
 const MATCHER = PSE._compile_selector_matcher(SCENE, CROWNS)
@@ -42,6 +44,13 @@ function growth_main(args, growth)
 end
 
 function (@main)(args)
+    if length(args) == 1 && only(args) == "mixed"
+        ids = PSE.resolve_object_ids(SCENE, PSE.Many(species=:merisier))
+        ordered = length(ids) == 4 && ids[1] === PSE.ObjectId(1) &&
+            ids[2] === PSE.ObjectId(:crown_1) && ids[3] === PSE.ObjectId(:crown_2) &&
+            ids[4] === PSE.ObjectId((1, :Leaf, 1))
+        return ordered ? Cint(0) : Cint(6)
+    end
     if !isempty(args) && first(args) == "growth"
         return growth_main(args, GROWTH)
     end

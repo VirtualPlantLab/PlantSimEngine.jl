@@ -344,10 +344,10 @@ function refresh_cohort_membership!(build_target::F, store::ExecutionCohortStore
         current_index = firstindex(current_ids)
         for object_id in previous.object_ids
             while current_index <= lastindex(current_ids) &&
-                  _object_id_isless(current_ids[current_index], object_id)
+                  _object_id_isless_in(eltype(current_ids), current_ids[current_index], object_id)
                 current_index += 1
             end
-            if current_index > lastindex(current_ids) || current_ids[current_index] != object_id
+            if !first(_object_id_in_sorted_tie(current_ids, object_id, current_index))
                 push!(removed_ids, object_id)
             end
         end

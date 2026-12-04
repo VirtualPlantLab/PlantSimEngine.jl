@@ -554,6 +554,66 @@ end
 
 _sort_object_ids!(ids) = sort!(ids; lt=_object_id_isless)
 
+# A registry with several built-in ID families has one fixed ordering between
+# families. Within a family, keep the same comparison used by interactive queries.
+struct _PreparedObjectIdOrder{I} <: Base.Order.Ordering end
+
+function _ordered_object_id_families(I)
+    I isa Union || return ()
+    members = Base.uniontypes(I)
+    length(members) >= 3 || return ()
+    standard = Union{_ObjectIdScalar,Tuple{Vararg{_ObjectIdScalar}}}
+    all(T -> isconcretetype(T) && T <: ObjectId, members) || return ()
+    value_types = [fieldtype(T, :value) for T in members]
+    all(T -> isconcretetype(T) && T <: standard, value_types) || return ()
+    names = string.(value_types)
+    allunique(names) || return ()
+    return members[sortperm(names)]
+end
+
+@generated function _prepared_object_id_isless(::_PreparedObjectIdOrder{I},
+    @nospecialize(left), @nospecialize(right)) where {I}
+    arms = Expr[]
+    for T in _ordered_object_id_families(I)
+        push!(arms, quote
+            if left isa $T
+                right isa $T || return true
+                return _object_id_isless(left::$T, right::$T)
+            elseif right isa $T
+                return false
+            end
+        end)
+    end
+    return quote
+        $(Expr(:meta, :inline))
+        $(arms...)
+        throw(ArgumentError("An object is outside the prepared identity families."))
+    end
+end
+
+Base.@nospecializeinfer @inline function Base.Order.lt(order::_PreparedObjectIdOrder,
+    @nospecialize(left), @nospecialize(right))
+    return _prepared_object_id_isless(order, left, right)
+end
+
+@generated function _sort_object_ids!(ids::Vector{I}) where {I<:ObjectId}
+    isempty(_ordered_object_id_families(I)) && return :(sort!(ids; lt=_object_id_isless))
+    return :(sort!(ids; order=_PreparedObjectIdOrder{I}(), alg=Base.Sort.MergeSort))
+end
+
+# Some searches are public and can receive an ID outside the vector's own
+# domain. Keep the ordinary order for such queries and for user-defined types.
+@generated function _object_id_isless_in(::Type{I}, @nospecialize(left), @nospecialize(right)) where {I}
+    isempty(_ordered_object_id_families(I)) && return :(_object_id_isless(left, right))
+    return quote
+        $(Expr(:meta, :inline))
+        if left isa I && right isa I
+            return _prepared_object_id_isless(_PreparedObjectIdOrder{I}(), left, right)
+        end
+        return _object_id_isless(left, right)
+    end
+end
+
 function _object_id_from_context(context)
     isnothing(context) && return nothing
     context isa Object && return context.id
@@ -885,7 +945,12 @@ function _indexed_object_ids(model::CompositeModel; scale=nothing, kind=nothing,
         isnothing(object) && continue
         _matches_object_criteria(object; scale, kind, species, id) && push!(ids, candidate)
     end
-    return candidate_ids isa AbstractSet ? ids : unique!(identity, ids; seen=Set{I}())
+    return candidate_ids isa AbstractSet ? ids : _unique_object_ids!(ids)
+end
+
+function _unique_object_ids!(ids::Vector{I}) where {I}
+    length(ids) < 2 && return ids
+    return unique!(identity, ids; seen=Set{I}())
 end
 
 # Resolve topology once, before choosing between a bounded local walk and a
@@ -1088,7 +1153,7 @@ function _available_selector_labels(model::CompositeModel, candidate_ids)
         scales=sort!(unique!(scales); by=string),
         kinds=sort!(unique!(kinds); by=string),
         species=sort!(unique!(species); by=string),
-        ids=V[id.value for id in _sort_object_ids!(unique!(identity, ids; seen=Set{I}()))],
+        ids=V[id.value for id in _sort_object_ids!(_unique_object_ids!(ids))],
     )
 end
 
@@ -1446,7 +1511,8 @@ function _matching_selector_ids(
             model, matcher, id, context, default_to_context, default_scope, relation_resolved,
         ) && push!(ids, id)
     end
-    return _sort_object_ids!(unique!(ids))
+    candidates isa Set || _unique_object_ids!(ids)
+    return _sort_object_ids!(ids)
 end
 
 function _resolve_object_ids(

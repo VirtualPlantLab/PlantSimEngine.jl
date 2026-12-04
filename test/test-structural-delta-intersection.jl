@@ -13,16 +13,46 @@ struct TiedOrderId
 end
 Base.isless(left::TiedOrderId, right::TiedOrderId) = isless(left.group, right.group)
 
+@testset "distinct object identities with equal sort keys survive lookup and refresh" begin
+    ids = [ObjectId(TiedOrderId(1, i)) for i in 1:5]
+    bound = BoundMany(ids, collect(1:5))
+    @test [bound[id] for id in ids] == collect(1:5)
+    @test_throws KeyError bound[ObjectId(TiedOrderId(1, 6))]
+    @test_throws ArgumentError BoundMany(ids[[1, 2, 1]], [1, 2, 3])
+
+    store = PSE.ExecutionCohortStore()
+    targets = Dict(id => (; object_id=id, status=Status(value=i)) for (i, id) in pairs(ids))
+    build(id, previous) = targets[id]
+    membership = PSE.refresh_cohort_membership!(build, store, :growth, ids, nothing).membership
+    unchanged = PSE.refresh_cohort_membership!(build, store, :growth, ids, nothing; previous=membership)
+    @test unchanged.targets_removed == 0
+    @test unchanged.targets_reused == length(ids)
+    @test membership.object_ids == ids
+
+    remaining = ids[[1, 2, 4, 5]]
+    changed = PSE.refresh_cohort_membership!(build, store, :growth, remaining, nothing; previous=membership)
+    @test changed.targets_removed == 1
+    @test membership.object_ids == remaining
+    @test isnothing(PSE.cohort_location(store, :growth, ids[3]))
+end
+
 struct CustomSortKey end
 Base.show(io::IO, ::Type{CustomSortKey}) = print(io, "AAA custom key")
 
 @testset "mixed object IDs keep the order of their concrete type names" begin
     keys = (:leaf, (:plant, :leaf, 2), 7, (:a, :b), (1.0, 'z'), CustomSortKey())
+    domain = Union{ObjectId{Symbol},ObjectId{Tuple{Symbol,Symbol,Int}},ObjectId{Int}}
     for a in keys, b in keys
         typeof(a) === typeof(b) && continue
-        @test PSE._object_id_isless(ObjectId(a), ObjectId(b)) ==
-            isless(string(typeof(a)), string(typeof(b)))
+        expected = isless(string(typeof(a)), string(typeof(b)))
+        @test PSE._object_id_isless(ObjectId(a), ObjectId(b)) == expected
+        @test PSE._object_id_isless_in(domain, ObjectId(a), ObjectId(b)) == expected
     end
+    wide = ObjectId{Union{Int,Symbol}}(2)
+    mixed = Union{typeof(wide),ObjectId{Symbol},ObjectId{Tuple{Int,Symbol}}}[
+        ObjectId((1, :leaf)), ObjectId(:leaf), wide,
+    ]
+    @test PSE._sort_object_ids!(mixed) == [wide, ObjectId(:leaf), ObjectId((1, :leaf))]
 end
 
 @testset "structural binding intersections preserve set membership" begin
