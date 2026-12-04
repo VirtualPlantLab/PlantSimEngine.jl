@@ -71,7 +71,7 @@ end
     @test register_object!(model, moved_parent; parent=data.second.id) === moved_parent
     @test moved_parent.parent === data.second.id
     @test PSE.refvalue(model_status(model, moved_parent.id), :x) === override_ref
-    @test PSE._prepared_status_application_matches(model, moved_parent, data.second.id,
+    @test PSE._prepared_status_application_matches(model, moved_parent, model,
         only(recipe for recipe in manifest.authored if recipe.id === :b__source))
 end
 

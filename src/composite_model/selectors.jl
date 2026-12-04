@@ -1758,9 +1758,8 @@ function _prepared_status_scope_is_current(model, topology, scope, origin)
     return true
 end
 
-function _prepared_status_application_matches(model, object, parent_id, application)
+function _prepared_status_application_matches(model, object, topology, application)
     id = _index_object_id(model.registry.objects, object.id)
-    topology = _prepared_status_topology(model, object, id, parent_id)
     if topology isa _PreparedStatusObjectTopology
         return Base.@inline _prepared_status_application_matches_id(model, topology, application, id)
     end
@@ -1773,12 +1772,11 @@ function _prepared_status_application_matches_id(model, topology, application, i
     return _selector_matches_object_id(topology, matcher, id, nothing, false, nothing, false)
 end
 
-function _prepared_status_route_matches(model, object, parent_id, application,
+function _prepared_status_route_matches(model, object, topology, application,
     destination_plan, execution_id)
     # The permission caller owns this REAL route origin and configured variant.
     # Output destinations and from-status input sources use the same predicate.
     id = _index_object_id(model.registry.objects, object.id)
-    topology = _prepared_status_topology(model, object, id, parent_id)
     matcher = destination_plan.matcher
     if topology isa _PreparedStatusObjectTopology
         return _prepared_status_route_matches_id(model, topology, matcher, id, execution_id)
@@ -1795,9 +1793,9 @@ function _prepared_status_route_matches_id(model, topology, matcher::CompiledSel
 end
 
 # This is the actual object awaiting registration, never a manufactured origin.
-function _prepared_status_pending_consumer_id(model, object, parent_id, application)
+function _prepared_status_pending_consumer_id(model, object, topology, application)
     id = _index_object_id(model.registry.objects, object.id)
     get(model.registry.objects, id, nothing) === object && return nothing
-    _prepared_status_application_matches(model, object, parent_id, application) || return nothing
+    _prepared_status_application_matches(model, object, topology, application) || return nothing
     return id
 end

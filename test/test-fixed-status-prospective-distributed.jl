@@ -73,7 +73,8 @@ end
     owner, _, route = only(recipe.destinations)
     @test owner.id === :delivery
     @test route === only(manifest.destinations)
-    @test Set(PSE._prepared_status_context_ids(model, owner, route, leaf, leaf.parent)) ==
+    topology = PSE._prepared_status_topology(model, leaf, leaf.id, leaf.parent)
+    @test Set(PSE._prepared_status_context_ids(model, owner, route, leaf, topology)) ==
         Set(ObjectId.((:scene, :north)))
     register_object!(model, leaf)
     register_object!(model, sibling)

@@ -241,11 +241,11 @@ function _prepared_birth_recipes(S, applications, permissions, destinations, raw
     return recipes, all_routes
 end
 
-function _append_prepared_raw_contexts!(contexts, model, object, application, route)
-    for candidate in _prepared_status_context_ids(model, application, route, object, object.parent)
+function _append_prepared_raw_contexts!(contexts, model, object, topology, application, route)
+    for candidate in _prepared_status_context_ids(model, application, route, object, topology)
         id = _index_object_id(model.registry.objects, candidate)
         _prepared_status_application_matches_id(model, model, application, id) || continue
-        _prepared_status_route_matches(model, object, object.parent, application, route, id) || continue
+        _prepared_status_route_matches(model, object, topology, application, route, id) || continue
         push!(contexts, (route.slot, id, _prepared_status_variant_slot(application, id)))
     end
     return contexts
@@ -253,17 +253,19 @@ end
 
 function _prepared_status_raw_signature(model, object, applications, permissions, destinations)
     I = keytype(model.registry.objects)
+    id = _index_object_id(model.registry.objects, object.id)
+    topology = _prepared_status_topology(model, object, id, object.parent)
     selected = Tuple{Int,Int}[(application.slot, _prepared_status_variant_slot(application, object.id))
         for application in applications
-        if _prepared_status_application_matches(model, object, object.parent, application)]
+        if _prepared_status_application_matches(model, object, topology, application)]
     routes = Tuple{Int,I,Int}[]
     for plan in destinations
         application = only(a for a in applications if a.slot == plan.application_slot)
-        _append_prepared_raw_contexts!(routes, model, object, application, plan)
+        _append_prepared_raw_contexts!(routes, model, object, topology, application, plan)
     end
     sources = Tuple{Int,I,Int}[]
     for (application, permission) in zip(applications, permissions), source in permission.sources
-        _append_prepared_raw_contexts!(sources, model, object, application, source)
+        _append_prepared_raw_contexts!(sources, model, object, topology, application, source)
     end
     labels = _prepared_status_object_labels(model, object, object.parent)
     return (labels=(labels.scale, labels.kind, labels.species),
@@ -452,9 +454,9 @@ _prepared_status_variant_reference_allowed(variant, name, reference) =
 _prepared_status_output_reference_allowed(variant, name, reference) =
     _prepared_status_reference_allowed(variant.outputs, name, reference)
 
-function _prepared_status_application_reference_allowed(recipe, model, object, parent_id, name, reference)
+function _prepared_status_application_reference_allowed(recipe, model, object, topology, name, reference)
     for (application, permission) in recipe.applications
-        _prepared_status_application_matches(model, object, parent_id, application) || continue
+        _prepared_status_application_matches(model, object, topology, application) || continue
         variant = _prepared_status_variant_slot(application, object.id)
         _prepared_status_variant_reference_allowed(permission.variants[variant], name, reference) && return true
         _prepared_status_reference_allowed(permission.aliases, name, reference) && return true
@@ -465,7 +467,7 @@ end
 # Registered producers and consumers already belong to the registry's scale
 # index. A pending object's inherited labels and route still use the full matcher.
 _registry_object_ids(objects::AbstractDict) = keys(objects)
-function _prepared_status_context_ids(model, application, route, object, parent_id)
+function _prepared_status_context_ids(model, application, route, object, topology)
     registry = model.registry
     scope = route.matcher.scope
     # A subtree source can only be read or written by an ancestor. For an
@@ -477,9 +479,11 @@ function _prepared_status_context_ids(model, application, route, object, parent_
         if scope isa Self
             return registered ? (id,) : ()
         end
-        anchor = registered ? id : parent_id
-        isnothing(anchor) && return ()
-        if !registered || (existing === object && isequal(object.parent, parent_id))
+        # A registered object uses its own path. A pending object starts at
+        # its admitted parent. A prospective move must use the general match.
+        if topology === model || !registered
+            anchor = topology === model ? id : topology.parent
+            isnothing(anchor) && return ()
             path = get(registry.ancestor_ids_by_object, anchor, nothing)
             isnothing(path) || return path
         end
@@ -491,16 +495,16 @@ end
 
 # One exact application/permission pair enters the producer/route worker.
 Base.@constprop :none Base.@noinline function _prepared_status_destination_entry_allowed(
-    application, permission, plan, model, object, parent_id, name, reference,
+    application, permission, plan, model, object, topology, name, reference,
 )
     # Visit registered producer identities in place. No candidate vector or
     # synthetic producer is allocated by this admission path.
     has_producer = false
-    for candidate_id in _prepared_status_context_ids(model, application, plan, object, parent_id)
+    for candidate_id in _prepared_status_context_ids(model, application, plan, object, topology)
         execution_id = _index_object_id(model.registry.objects, candidate_id)
         _prepared_status_application_matches_id(model, model, application, execution_id) || continue
         has_producer = true
-        _prepared_status_route_matches(model, object, parent_id,
+        _prepared_status_route_matches(model, object, topology,
             application, plan, execution_id) || continue
         variant = _prepared_status_variant_slot(application, execution_id)
         _with_metadata_entry(_prepared_status_output_reference_allowed,
@@ -512,7 +516,6 @@ Base.@constprop :none Base.@noinline function _prepared_status_destination_entry
     matcher = plan.matcher
     if !has_producer && matcher.scope isa SceneScope && isnothing(matcher.relation)
         id = _index_object_id(model.registry.objects, object.id)
-        topology = _prepared_status_topology(model, object, id, parent_id)
         if _selector_matches_object_id(topology, matcher, id,
             nothing, false, nothing, false)
             return _prepared_status_output_reference_allowed(
@@ -522,11 +525,11 @@ Base.@constprop :none Base.@noinline function _prepared_status_destination_entry
     return false
 end
 
-function _prepared_status_destinations_allow(recipe, model, object, parent_id, name, reference)
+function _prepared_status_destinations_allow(recipe, model, object, topology, name, reference)
     for (application, permission, plan) in recipe.destinations
         name in plan.variable_names || continue
         _prepared_status_destination_entry_allowed(application, permission, plan, model, object,
-            parent_id, name, reference) && return true
+            topology, name, reference) && return true
     end
     return false
 end
@@ -546,15 +549,15 @@ end
 # Observed extra RT classes support existing references/reparenting; they do not
 # create new initial-data permissions in a different configured source context.
 function _prepared_status_source_route_admission(source, application, permission,
-    model, object, parent_id, name, reference)
+    model, object, topology, name, reference)
     declared, allowed = false, true
     if source.source_var === name
         has_consumer = false
-        for candidate_id in _prepared_status_context_ids(model, application, source, object, parent_id)
+        for candidate_id in _prepared_status_context_ids(model, application, source, object, topology)
             consumer_id = _index_object_id(model.registry.objects, candidate_id)
             _prepared_status_application_matches_id(model, model, application, consumer_id) || continue
             has_consumer = true
-            _prepared_status_route_matches(model, object, parent_id,
+            _prepared_status_route_matches(model, object, topology,
                 application, source, consumer_id) || continue
             _prepared_status_reference_allowed(source.references, name, reference) ||
                 return (false, false, false)
@@ -564,10 +567,10 @@ function _prepared_status_source_route_admission(source, application, permission
             declared |= has_type
             allowed &= matches
         end
-        pending_id = _prepared_status_pending_consumer_id(model, object, parent_id, application)
+        pending_id = _prepared_status_pending_consumer_id(model, object, topology, application)
         if !isnothing(pending_id)
             has_consumer = true
-            if _prepared_status_route_matches(model, object, parent_id,
+            if _prepared_status_route_matches(model, object, topology,
                 application, source, pending_id)
                 _prepared_status_reference_allowed(source.references, name, reference) ||
                     return (false, false, false)
@@ -581,7 +584,6 @@ function _prepared_status_source_route_admission(source, application, permission
         matcher = source.matcher
         if !has_consumer && matcher.scope isa SceneScope && isnothing(matcher.relation)
             id = _index_object_id(model.registry.objects, object.id)
-            topology = _prepared_status_topology(model, object, id, parent_id)
             if _selector_matches_object_id(topology, matcher, id,
                 nothing, false, nothing, false)
                 # An absent reader gives no permission for an incompatible cell.
@@ -597,11 +599,11 @@ function _prepared_status_source_route_admission(source, application, permission
     return (declared, allowed, true)
 end
 
-function _prepared_status_sources_admission(recipe, model, object, parent_id, name, reference)
+function _prepared_status_sources_admission(recipe, model, object, topology, name, reference)
     declared, allowed = false, true
     for (application, permission, source) in recipe.sources
         has_type, matches, compatible = _prepared_status_source_route_admission(source,
-            application, permission, model, object, parent_id, name, reference)
+            application, permission, model, object, topology, name, reference)
         compatible || return (false, false, false)
         declared |= has_type
         allowed &= matches
@@ -613,14 +615,14 @@ end
 # permission worker's function boundary. The worker shares its typed body across
 # field names; no caller needs to inline an application scan for every slot.
 @generated function _prepared_status_configured_reference_admission(
-    recipe::PreparedBirthRecipe{S}, model, object, parent_id, name, reference,
+    recipe::PreparedBirthRecipe{S}, model, object, topology, name, reference,
 ) where {S}
     references = unique(R for slot in fieldtypes(_status_schema_references(S))
         for R in Base.uniontypes(slot) if R <: Ref)
     branches = [quote
         if reference isa $R
             return _prepared_status_reference_admission(
-                recipe, model, object, parent_id, name, reference::$R)
+                recipe, model, object, topology, name, reference::$R)
         end
     end for R in references]
     return quote
@@ -631,17 +633,17 @@ end
 end
 
 Base.@constprop :none Base.@noinline function _prepared_status_reference_admission(
-    recipe, model, object, parent_id, name, reference::R,
+    recipe, model, object, topology, name, reference::R,
 ) where {R<:Ref}
     declared, source_allowed, compatible = _prepared_status_sources_admission(
-        recipe, model, object, parent_id,
+        recipe, model, object, topology,
         name, reference::R)
     compatible || return (false, false)
     allowed = (declared && source_allowed) ||
         _prepared_status_application_reference_allowed(recipe,
-            model, object, parent_id, name, reference::R) ||
+            model, object, topology, name, reference::R) ||
         _prepared_status_destinations_allow(recipe,
-            model, object, parent_id, name, reference::R)
+            model, object, topology, name, reference::R)
     return (allowed, true)
 end
 
@@ -651,10 +653,10 @@ function _prepared_status_raw_variant(raw, slot)
     end
     return 0
 end
-function _prepared_status_raw_membership_matches(recipe, raw, model, object, parent_id)
+function _prepared_status_raw_membership_matches(recipe, raw, model, object, topology)
     for (application, _) in recipe.applications
         expected = _prepared_status_raw_variant(raw, application.slot)
-        matches = _prepared_status_application_matches(model, object, parent_id, application)
+        matches = _prepared_status_application_matches(model, object, topology, application)
         if matches
             expected == _prepared_status_variant_slot(application, object.id) || return false
         elseif !iszero(expected)
@@ -672,12 +674,12 @@ function _prepared_status_raw_has_context(contexts, plan, origin_id, variant)
     end
     return false
 end
-function _prepared_status_raw_destination_count(application, plan, raw, model, object, parent_id)
+function _prepared_status_raw_destination_count(application, plan, raw, model, object, topology)
     count = 0
-    for candidate_id in _prepared_status_context_ids(model, application, plan, object, parent_id)
+    for candidate_id in _prepared_status_context_ids(model, application, plan, object, topology)
         execution_id = _index_object_id(model.registry.objects, candidate_id)
         _prepared_status_application_matches_id(model, model, application, execution_id) || continue
-        _prepared_status_route_matches(model, object, parent_id,
+        _prepared_status_route_matches(model, object, topology,
             application, plan, execution_id) || continue
         variant = _prepared_status_variant_slot(application, execution_id)
         _prepared_status_raw_has_context(raw.destinations, plan, execution_id, variant) || return -1
@@ -685,30 +687,30 @@ function _prepared_status_raw_destination_count(application, plan, raw, model, o
     end
     return count
 end
-function _prepared_status_raw_destination_total(recipe, raw, model, object, parent_id)
+function _prepared_status_raw_destination_total(recipe, raw, model, object, topology)
     total = 0
     for (application, _, plan) in recipe.destinations
-        count = _prepared_status_raw_destination_count(application, plan, raw, model, object, parent_id)
+        count = _prepared_status_raw_destination_count(application, plan, raw, model, object, topology)
         count < 0 && return -1
         total += count
     end
     return total
 end
 
-function _prepared_status_raw_source_count(source, application, raw, model, object, parent_id)
+function _prepared_status_raw_source_count(source, application, raw, model, object, topology)
     count = 0
-    for candidate_id in _prepared_status_context_ids(model, application, source, object, parent_id)
+    for candidate_id in _prepared_status_context_ids(model, application, source, object, topology)
         consumer_id = _index_object_id(model.registry.objects, candidate_id)
         _prepared_status_application_matches_id(model, model, application, consumer_id) || continue
-        _prepared_status_route_matches(model, object, parent_id,
+        _prepared_status_route_matches(model, object, topology,
             application, source, consumer_id) || continue
         variant = _prepared_status_variant_slot(application, consumer_id)
         _prepared_status_raw_has_context(raw.sources, source,
             consumer_id, variant) || return -1
         count += 1
     end
-    pending_id = _prepared_status_pending_consumer_id(model, object, parent_id, application)
-    if !isnothing(pending_id) && _prepared_status_route_matches(model, object, parent_id,
+    pending_id = _prepared_status_pending_consumer_id(model, object, topology, application)
+    if !isnothing(pending_id) && _prepared_status_route_matches(model, object, topology,
         application, source, pending_id)
         variant = _prepared_status_variant_slot(application, pending_id)
         _prepared_status_raw_has_context(raw.sources, source, pending_id, variant) || return -1
@@ -717,24 +719,23 @@ function _prepared_status_raw_source_count(source, application, raw, model, obje
     return count
 end
 
-function _prepared_status_raw_source_total(recipe, raw, model, object, parent_id)
+function _prepared_status_raw_source_total(recipe, raw, model, object, topology)
     total = 0
     for (application, permission, source) in recipe.sources
-        count = _prepared_status_raw_source_count(source, application, raw, model, object, parent_id)
+        count = _prepared_status_raw_source_count(source, application, raw, model, object, topology)
         count < 0 && return -1
         total += count
     end
     return total
 end
 
-function _prepared_status_raw_matches(raw, recipe, model, object, parent_id)
-    labels = _prepared_status_object_labels(model, object, parent_id)
+function _prepared_status_raw_matches(raw, recipe, model, object, topology, labels)
     raw.labels === (labels.scale, labels.kind, labels.species) || return false
-    _prepared_status_raw_membership_matches(recipe, raw, model, object, parent_id) || return false
+    _prepared_status_raw_membership_matches(recipe, raw, model, object, topology) || return false
     _prepared_status_raw_destination_total(recipe,
-        raw, model, object, parent_id) == length(raw.destinations) || return false
+        raw, model, object, topology) == length(raw.destinations) || return false
     return _prepared_status_raw_source_total(recipe,
-        raw, model, object, parent_id) == length(raw.sources)
+        raw, model, object, topology) == length(raw.sources)
 end
 _prepared_status_raw_reference_allowed(::Nothing, name, reference) = false
 function _prepared_status_raw_reference_allowed(raw::PreparedRawStatusFamily,
@@ -747,14 +748,14 @@ end
 # Visit the prepared namespace in order without building a per-field method body.
 # The existing finite classifier admits each exact Ref before the shared worker.
 Base.@noinline Base.@nospecializeinfer function _prepared_status_source_allowed(recipe::PreparedBirthRecipe{S},
-    model, object, parent_id, @nospecialize(references::NamedTuple), raw) where {S}
+    model, object, topology, @nospecialize(references::NamedTuple), raw) where {S}
     present = 0
     for name in _status_schema_names(S)
         reference = _initial_status_reference(references, name)
         if reference !== nothing
             present += 1
             allowed, compatible = _prepared_status_configured_reference_admission(recipe, model,
-                object, parent_id, name, reference)
+                object, topology, name, reference)
             compatible && (allowed ||
                 _prepared_status_raw_reference_allowed(raw, name, reference)) || return false
         end
@@ -772,11 +773,14 @@ _object_birth_recipe(manifest, object) = get(manifest.birth_recipes, object.scal
     source_status isa Status || throw(ArgumentError("Prepared initial data must be Status or nothing."))
     recipe = _object_birth_recipe(manifest, object)
     references = _status_reference_slots(source_status)
-    allowed = _prepared_status_source_allowed(recipe, model, object, parent_id, references, nothing)
+    id = _index_object_id(model.registry.objects, object.id)
+    topology = _prepared_status_topology(model, object, id, parent_id)
+    allowed = _prepared_status_source_allowed(recipe, model, object, topology, references, nothing)
     allowed && return nothing
     for raw in recipe.raw_families
-        _prepared_status_raw_matches(raw, recipe, model, object, parent_id) || continue
-        _prepared_status_source_allowed(recipe, model, object, parent_id, references, raw) && return nothing
+        labels = _prepared_status_object_labels(model, object, parent_id)
+        _prepared_status_raw_matches(raw, recipe, model, object, topology, labels) || continue
+        _prepared_status_source_allowed(recipe, model, object, topology, references, raw) && return nothing
     end
     throw(ArgumentError("Status reference classes are incompatible with this prepared object configuration/raw family."))
 end
@@ -804,13 +808,13 @@ function _validate_prepared_status_recipe(model, object_id, recipe)
     end
     birth_recipe = _object_birth_recipe(_prepared_status_manifest(model), object)
     raw_parent = object.parent
-    parent_id = isnothing(raw_parent) ? nothing : _index_object_id(store, raw_parent)
+    isnothing(raw_parent) || _index_object_id(store, raw_parent)
     # A reparent/Scope change never revokes cells already owned by this object.
     # Only NEW edits need active permissions; old aliases grant no new rights.
     for (name, reference) in zip(recipe.edit_names, recipe.edit_references)
         _initial_status_reference(original, name) === reference && continue
         allowed, compatible = _prepared_status_configured_reference_admission(birth_recipe,
-            model, object, parent_id, name, reference)
+            model, object, model, name, reference)
         allowed && compatible || throw(ArgumentError(
             "A staged status reference is incompatible with the prepared object configuration."))
     end
