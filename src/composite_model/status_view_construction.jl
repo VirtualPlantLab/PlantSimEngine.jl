@@ -56,7 +56,12 @@ end
 @generated function _with_temporal_copy_payload_family(prototype::AbstractVector{V},
     f::F, binding::B, status::C, args::Vararg{Any,N},
 ) where {V,F,B,C,N}
-    Payloads = _temporal_copy_payload_types(V, B, C)
+    # The same binding must be admitted by a temporal input of the resulting
+    # status view. Immediate inputs never own a private temporal snapshot.
+    admitted = any(typeintersect(B, fieldtype(TI, :binding)) !== Union{}
+        for View in _model_status_view_family_types(V)
+        for TI in fieldtypes(fieldtype(View, :temporal_inputs)))
+    Payloads = admitted ? _temporal_copy_payload_types(V, B, C) : Tuple{}
     token = Val{Payloads}()
     return quote
         isempty(prototype) || throw(ArgumentError("Status view family prototypes must be empty."))
