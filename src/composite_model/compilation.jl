@@ -3642,8 +3642,9 @@ function _prepare_added_many_sources(
     statuses=nothing,
 )
     binding.multiplicity == :many || return nothing
-    default_scope = _default_dependency_scope(model, binding.consumer_id)
     matcher = binding.matcher
+    default_scope = isnothing(matcher.scope) && isnothing(matcher.relation) ?
+        _default_dependency_scope(model, binding.consumer_id) : nothing
     matching_matcher = matcher
     query_prepared = false
     source_ids = _input_binding_source_ids(model.registry.objects, binding.source_ids)
