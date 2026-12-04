@@ -9,6 +9,7 @@ struct NativeCompilationSource <: AbstractNative_Compilation_SourceModel
     increment::Float32
 end
 
+struct NativeCompilationFailAfterWrite <: AbstractNative_Compilation_SourceModel end
 struct NativeCompilationReader <: AbstractNative_Compilation_ReaderModel end
 struct NativeCompilationArray <: AbstractNative_Compilation_UnsupportedModel end
 struct NativeCompilationDistributed <: AbstractNative_Compilation_UnsupportedModel end
@@ -17,6 +18,7 @@ struct NativeCompilationWeather{Variable} <: AbstractNative_Compilation_Unsuppor
 struct NativeCompilationRemappedWeather <: AbstractNative_Compilation_UnsupportedModel end
 
 PlantSimEngine.outputs_(::NativeCompilationSource) = (total=0.0f0,)
+PlantSimEngine.outputs_(::NativeCompilationFailAfterWrite) = (visits=0,)
 PlantSimEngine.inputs_(::NativeCompilationReader) = (incoming=Required(Float32),)
 PlantSimEngine.outputs_(::NativeCompilationReader) = (observed=0.0f0,)
 PlantSimEngine.outputs_(::NativeCompilationArray) = (samples=Float32[],)
@@ -28,6 +30,12 @@ PlantSimEngine.environment_inputs_(::NativeCompilationRemappedWeather) = (signal
 
 function PlantSimEngine.run!(model::NativeCompilationSource, status, environment, constants, ::RunContext)
     status.total += model.increment
+    return nothing
+end
+
+function PlantSimEngine.run!(::NativeCompilationFailAfterWrite, status, environment, constants, ::RunContext)
+    status.visits += 1
+    status.visits == 2 && error("kernel interrupted after its second write")
     return nothing
 end
 
@@ -85,6 +93,13 @@ end
     before = NamedTuple(authored_status)
     split = Compilation.prepare(authored; constants)
     continuous = Compilation.prepare(authored; constants)
+    plan = split.simulation.execution_plan
+    @test plan.topology isa PlantSimEngine.FixedExecution
+    @test plan.groups isa Tuple
+    @test plan.batches isa Tuple
+    @test plan.groups_by_application_slot isa Tuple
+    @test all(group -> group.batches isa Tuple, plan.groups)
+    @test plan.cohorts === split.simulation.temporal_streams.cohorts
     expected = run!(native_compilation_scene(); steps=5, constants)
 
     @test current_step(split) == current_step(continuous) == 0
@@ -104,9 +119,44 @@ end
     continue!(split; steps=4)
     continue!(continuous; steps=5)
     @test current_step(split) == current_step(continuous) == current_step(expected) == 5
+    @test plan.schedule.last_step == current_step(split)
+    @test continuous.simulation.execution_plan.schedule.last_step == current_step(continuous)
     @test final_state(split) == final_state(continuous) == final_state(expected)
     @test final_state(split).observed === 41.0f0
     @test NamedTuple(model_status(authored, :sample)) == before
+end
+
+@testset "Prepared native state shares canonical cells with a fixed schema" begin
+    constants = (scale=3.0f0,)
+    program = Compilation.prepare(native_compilation_scene(); constants)
+    official = model_status(program.simulation.model, :sample)
+    initial = @inferred final_state(program)
+
+    @test keys(program.status) == keys(official)
+    @test all(name -> PlantSimEngine.refvalue(program.status, name) ===
+        PlantSimEngine.refvalue(official, name), keys(official))
+    @test PlantSimEngine.refvalue(program.status, :incoming) ===
+          PlantSimEngine.refvalue(official, :total)
+    @test initial isa NamedTuple
+    @test initial == NamedTuple(official)
+
+    official.total = 5.0f0
+    @test final_state(program).total === 5.0f0
+    program.status.total = 7.0f0
+    @test official.total === 7.0f0
+    @test initial.total === 2.0f0
+
+    expected_model = native_compilation_scene()
+    model_status(expected_model, :sample).total = 7.0f0
+    expected = run!(expected_model; steps=2, constants)
+    continue!(program; steps=2)
+
+    @test current_step(program) == current_step(expected) == 2
+    @test (@inferred final_state(program)) == final_state(expected) == NamedTuple(official)
+    @test final_state(program).observed === 35.0f0
+    @test model_status(program.simulation.model, :sample) === official
+    @test all(name -> PlantSimEngine.refvalue(program.status, name) ===
+        PlantSimEngine.refvalue(official, name), keys(official))
 end
 
 @testset "Fixed environment rows use ordinary PSE bindings" begin
@@ -205,6 +255,23 @@ end
     live_scene = native_compilation_scene()
     run!(live_scene; steps=0, constants=(scale=3.0f0,))
     @test_throws ArgumentError Compilation.prepare(live_scene)
+end
+
+@testset "Ordinary and prepared simulations stop after a kernel error" begin
+    model = CompositeModel(Object(:sample); applications=(
+        ModelSpec(NativeCompilationFailAfterWrite(); on=One(id=:sample)),))
+    prepared = Compilation.prepare(model)
+    ordinary = run!(model; steps=0)
+    for simulation in (ordinary, prepared)
+        @test_throws ErrorException("kernel interrupted after its second write") continue!(simulation; steps=3)
+        @test current_step(simulation) == 1
+        @test final_state(simulation).visits == 2
+
+        @test occursin("failed", native_compilation_rejection(() -> step!(simulation)))
+        @test occursin("failed", native_compilation_rejection(() -> continue!(simulation; steps=0)))
+        @test current_step(simulation) == 1
+        @test final_state(simulation).visits == 2
+    end
 end
 
 @testset "A prepared program rejects topology changes" begin

@@ -271,6 +271,13 @@ keep those new values consistent with the rest of the simulation:
   object's output. The initializer itself can still use a `PreviousTimeStep`
   input.
 
+The MTG initializer can declare fields supplied later through `initial_status`.
+See [Importing an MTG](../guides/multiscale/import_mtg.md) for a flower example.
+
+```@docs
+PlantSimEngine.birth_status_types
+```
+
 ### Explanations
 
 Use the `Diagnostics` namespace instead of inspecting internals:
@@ -420,6 +427,9 @@ re-exported by PlantSimEngine.
 `Compilation.prepare(model; constants=Constants())` prepares the supported
 one-object subset of `CompositeModel`. Use `continue!`, `step!`,
 `current_step`, and `final_state` with the returned program.
+`Compilation.prepare(model; growth=true, outputs=:none)` prepares a private
+`Simulation` for supported growing scenarios at step zero. It uses each
+application's declarations to prepare its future targets.
 `Compilation.compile(app_project; destination, name="simulation")` builds
 and bundles a named Julia app when JuliaC is loaded. The
 [compilation guide](../guides/compile_scenario.md) shows both steps.
@@ -437,8 +447,13 @@ ordinary simulations, use `Diagnostics.explain_*` with a `CompositeModel`
 to inspect the setup.
 
 Examples include `Advanced.compile_composite_model`, `Advanced.refresh_bindings!`, and
-the `Advanced.CompiledCompositeModel` family. These qualified APIs may evolve more
-quickly than the default modeling interface.
+the `Advanced.CompiledCompositeModel` family. Configure applications and their
+connections in the `CompositeModel` constructor, then call
+`Advanced.compile_composite_model(model)` or `Advanced.refresh_bindings!(model)`.
+`force=true` refreshes declarations of the configuration already held by the
+model, subject to its prepared Status schema. Construct another `CompositeModel`
+for a different prepared schema. These qualified APIs may evolve more quickly
+than the default modeling interface.
 
 ## Index
 
