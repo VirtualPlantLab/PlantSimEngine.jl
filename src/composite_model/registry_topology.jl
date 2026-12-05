@@ -1643,8 +1643,8 @@ function _organ_status(values)
 end
 
 """
-    add_organ!(parent, runtime, link, symbol, scale; index=0, id, attributes=(),
-               initial_status=(), kind=nothing,
+    add_organ!(parent, runtime, link, symbol, scale; index=0, id=nothing, attributes=(;),
+               initial_status=(;), kind=nothing,
                species=nothing, name=nothing)
 
 Create an MTG node and register its corresponding model object as one operation.
