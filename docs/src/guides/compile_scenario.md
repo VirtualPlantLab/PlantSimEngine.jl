@@ -270,6 +270,12 @@ use a leaf's `Float64` value and a flower's `Float32` value. Writing
 With Julia 1.13.3 and JuliaC 0.3.12, the safe verifier reports unresolved
 calls in `deepcopy(::Vector{Real})` even when that array starts empty.
 
+When a scenario mixes user-defined object ID types, selection uses
+`string(T)` to order the different families. If JuliaC reports an unresolved
+`show` in this lookup, a method such as `Base.string(::Type{MyLeafId}) = "MyLeafId"`
+on your own ID type supplies its label. PlantSimEngine already prepares labels
+for integer IDs, symbols and tuples of these types.
+
 If preparation rejects a model, read the reported application or feature
 and check it against this list. If JuliaC's safe verifier rejects a call,
 start with the first unresolved call in its error output. Check the types

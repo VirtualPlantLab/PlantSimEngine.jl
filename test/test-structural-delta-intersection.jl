@@ -36,6 +36,59 @@ Base.isless(left::TiedOrderId, right::TiedOrderId) = isless(left.group, right.gr
     @test isnothing(PSE.cohort_location(store, :growth, ids[3]))
 end
 
+# Both the custom and built-in families can print the same type name. Values
+# also may print alike while representing different object identities.
+struct CollidingDisplayId{Family}
+    rank::Int
+    member::Int
+end
+Base.show(io::IO, ::Type{CollidingDisplayId{F}}) where {F} = show(io, Int)
+Base.show(io::IO, id::CollidingDisplayId) = print(io, id.rank)
+
+@testset "Many looks up distinct identities independently of display names" begin
+    leaf(rank, member=1) = ObjectId(CollidingDisplayId{:leaf}(rank, member))
+    stem(rank) = ObjectId(CollidingDisplayId{:stem}(rank, 1))
+    nested(family, rank) = ObjectId(CollidingDisplayId{CollidingDisplayId{family}}(rank, 1))
+    opaque(member, rank) = ObjectId(CollidingDisplayId{CollidingDisplayId{:marker}(1, member)}(rank, 1))
+    typed(t, rank) = ObjectId(CollidingDisplayId{t}(rank, 1))
+    orders = ((1, 2, 3), (1, 3, 2), (2, 1, 3), (2, 3, 1), (3, 1, 2), (3, 2, 1))
+
+    for (ids, absent) in (
+        ((leaf(2), ObjectId(0), leaf(1)), leaf(3)),
+        ((leaf(2), stem(0), leaf(1)), stem(1)),
+        ((nested(:leaf, 2), nested(:stem, 0), nested(:leaf, 1)), nested(:stem, 1)),
+        ((opaque(1, 2), opaque(2, 0), opaque(1, 1)), opaque(2, 1)),
+        ((typed(Vector, 2), typed(Matrix, 0), typed(Vector, 1)), typed(Matrix, 1)),
+        ((typed(Union{Missing,Int}, 2), typed(Union{Missing,Float64}, 0),
+          typed(Union{Missing,Int}, 1)), typed(Union{Missing,Float64}, 1)),
+        ((leaf(1, 1), leaf(1, 2), leaf(1, 3)), leaf(1, 4)),
+    )
+        # Payload indices are fixed by identity, independent of selector order.
+        model = CompositeModel((Object(id; status=Status(payload=i)) for (i, id) in pairs(ids))...)
+        for order in orders
+            selected = resolve_object_ids(model, Many(id=map(i -> ids[i], order)))
+            view = BoundMany(selected, [model_status(model, id).payload for id in selected])
+            @test Set(object_ids(view)) == Set(ids)
+            for (i, id) in pairs(ids)
+                @test view[id] == i
+            end
+            @test_throws KeyError view[absent]
+        end
+    end
+end
+
+@testset "indistinguishable nominal families are diagnosed when mixed" begin
+    function replica_id()
+        replica = Module(:Replica)
+        Core.eval(replica, :(struct Organ end))
+        return ObjectId(Base.invokelatest(getfield(replica, :Organ)))
+    end
+    first_id, second_id = replica_id(), replica_id()
+    @test typeof(first_id.value) !== typeof(second_id.value)
+    @test string(typeof(first_id.value)) == string(typeof(second_id.value))
+    @test_throws "indistinguishable declarations" PSE._sort_object_ids!([first_id, second_id])
+end
+
 struct CustomSortKey end
 Base.show(io::IO, ::Type{CustomSortKey}) = print(io, "AAA custom key")
 

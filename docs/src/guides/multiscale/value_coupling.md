@@ -64,7 +64,10 @@ The returned `BoundMany` gives access to both values and their object IDs,
 without copying either. Its values are the same ones available through
 `status.irradiance`. Their order follows `ObjectId`, not the position of an
 organ on the plant. Use `irradiance[ObjectId(:leaf_12)]` to read that leaf's
-value, or an integer index to read a position in the collection.
+value, or an integer index to read a position in the collection. When two
+custom IDs print the same way, keep the original ID to retrieve its value.
+If two ID types have both the same qualified declaration and the same type
+label, give one family a distinct name or `string(T)` label before mixing them.
 
 Iterating over `irradiance` alone yields values. `zip(object_ids(irradiance),
 irradiance)` pairs each object ID with its value as the loop runs, without

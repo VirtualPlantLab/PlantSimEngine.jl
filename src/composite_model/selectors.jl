@@ -533,9 +533,49 @@ end
 end
 
 const _ObjectIdScalar = Union{Symbol,String,Char,Bool,Base.BitInteger,Float16,Float32,Float64}
-_object_id_type_name(T) = string(T)
-_object_id_type_name(T::Type{<:Union{_ObjectIdScalar,Tuple{Vararg{_ObjectIdScalar}}}}) =
+const _StandardObjectIdValue = Union{_ObjectIdScalar,Tuple{Vararg{_ObjectIdScalar}}}
+_object_id_type_name(::Type{T}) where {T} = string(T)
+_object_id_type_name(T::Type{<:_StandardObjectIdValue}) =
     _prepared_type_name(T)
+
+_object_id_type_isless(T::Type{<:_StandardObjectIdValue}, S::Type{<:_StandardObjectIdValue}) =
+    isless(_object_id_type_name(T), _object_id_type_name(S))
+
+# Compare declarations when two ID families have the same display name. Read
+# value parameters by field so custom display methods and padding are irrelevant.
+_object_id_declaration(T::DataType) =
+    (:type, Base.fullname(parentmodule(T)), nameof(T), map(_object_id_declaration, Tuple(T.parameters)))
+_object_id_declaration(parameter::Symbol) = parameter
+_object_id_declaration(parameters::Tuple) = (:tuple, map(_object_id_declaration, parameters))
+
+function _object_id_declaration(parameter)
+    T = typeof(parameter)
+    contents = if isprimitivetype(T)
+        bitstring(parameter)
+    else
+        ntuple(fieldcount(T)) do i
+            isdefined(parameter, i) ? _object_id_declaration(getfield(parameter, i)) : nothing
+        end
+    end
+    return (:value, _object_id_declaration(T), contents)
+end
+
+@generated function _object_id_declaration_isless(::Type{T}, ::Type{S}) where {T,S}
+    left = repr(_object_id_declaration(T))
+    right = repr(_object_id_declaration(S))
+    # A process-local rank would invalidate sorted collections in a package image.
+    left == right && return :(throw(ArgumentError(
+        "Distinct object ID types have indistinguishable declarations and type labels. " *
+        "Give the ID families distinct type names or distinct string representations.",
+    )))
+    return isless(left, right)
+end
+
+function _object_id_type_isless(::Type{T}, ::Type{S}) where {T,S}
+    order = cmp(_object_id_type_name(T), _object_id_type_name(S))
+    iszero(order) || return order < 0
+    return _object_id_declaration_isless(T, S)
+end
 
 function _object_id_isless(left::ObjectId, right::ObjectId)
     left_value = left.value
@@ -544,7 +584,7 @@ function _object_id_isless(left::ObjectId, right::ObjectId)
     # within a type with string ordering between types is not transitive, and
     # distinct identities such as `1` and `Symbol("1")` otherwise compare equal.
     if typeof(left_value) !== typeof(right_value)
-        return isless(_object_id_type_name(typeof(left_value)), _object_id_type_name(typeof(right_value)))
+        return _object_id_type_isless(typeof(left_value), typeof(right_value))
     end
     if hasmethod(isless, Tuple{typeof(left_value),typeof(right_value)})
         return isless(left_value, right_value)
@@ -562,10 +602,9 @@ function _ordered_object_id_families(I)
     I isa Union || return ()
     members = Base.uniontypes(I)
     length(members) >= 3 || return ()
-    standard = Union{_ObjectIdScalar,Tuple{Vararg{_ObjectIdScalar}}}
     all(T -> isconcretetype(T) && T <: ObjectId, members) || return ()
     value_types = [fieldtype(T, :value) for T in members]
-    all(T -> isconcretetype(T) && T <: standard, value_types) || return ()
+    all(T -> isconcretetype(T) && T <: _StandardObjectIdValue, value_types) || return ()
     names = string.(value_types)
     allunique(names) || return ()
     return members[sortperm(names)]
