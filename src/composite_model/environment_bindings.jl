@@ -912,7 +912,7 @@ function _reconcile_environment_binding_values(schema, old, old_plan, plan,
     old.geometry_source == geometry_source || return nothing
     _same_environment_context(old.context, context, I) || return nothing
     old.plan === plan && return old
-    return _new_environment_binding(schema, plan, object_id, old.handle, context,
+    return Base.@inline _new_environment_binding(schema, plan, object_id, old.handle, context,
         geometry_source_object_id, geometry_source)
 end
 
@@ -944,7 +944,7 @@ end
         for OP in old_types, NP in plan_types
             push!(branches, quote
                 if old isa $B && getfield(old::$B, :plan) isa $OP && plan isa $NP
-                    return _reconcile_environment_binding_values(schema, old::$B,
+                    return Base.@inline _reconcile_environment_binding_values(schema, old::$B,
                         getfield(old::$B, :plan)::$OP, plan::$NP, object_id, context,
                         geometry_source_object_id, geometry_source, I)
                 end
