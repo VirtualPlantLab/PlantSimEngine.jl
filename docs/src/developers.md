@@ -105,7 +105,9 @@ The repository currently relies on these GitHub Actions workflows:
 - `CI.yml` for the main test matrix, docs build, and coverage;
 - `Integration.yml` for downstream checks against packages that depend on
   PlantSimEngine;
-- `Benchmarks.yml` for pull-request benchmark runs;
+- `Benchmarks.yml` compares the base and head of each pull request. Open the
+  AirspeedVelocity job summary for its time and memory tables. The workflow
+  also uploads the PlantBiophysics measurements as a CSV artifact.
 - `register.yml` and `TagBot.yml` for release automation.
 
 If a change affects public APIs or execution behavior, check both `CI` and
