@@ -1,10 +1,14 @@
-# Compile a fixed scenario with JuliaC
+# Compile a scenario with JuliaC
 
-PlantSimEngine can prepare a fixed one-object `CompositeModel` for a
-standalone executable. You choose the models and connections in the app's
-source code. The app can accept data at runtime, such as the number of
-simulation steps. The ordinary `run!` workflow supports the broader range
-of PlantSimEngine scenarios.
+Use JuliaC to turn a `CompositeModel` into a standalone executable. This
+guide starts with a fixed one-object model. For a plant that starts
+without leaves, creates one and measures its width, go directly to
+[Prepare a growing plant](@ref).
+
+Both apps use the same model kernels as an interactive `run!`. Their
+source code defines the models and connections. Each executable reads
+its input values at launch, so you can change the number of steps or the
+new leaf's initial width between runs.
 
 ## Compare the two executions in Julia
 
@@ -39,15 +43,20 @@ to inspect it, and `continue!` or `step!` to advance it.
 
 ## Build the example executable
 
-Use Julia 1.13.1, JuliaC 0.3.12 and a working C compiler to match the qualified
-build. From the root of a PlantSimEngine checkout, instantiate the named app
-project once:
+The manually triggered JuliaC safe job builds this example on Linux with
+Julia 1.13 and JuliaC 0.3.12. You also need a C compiler. From the root of a
+PlantSimEngine checkout, instantiate the app project once.
 
 ```sh
 julia --project=examples/compiled_scenario -e 'using Pkg; Pkg.instantiate()'
 ```
 
 The app project points to the local PlantSimEngine checkout in `[sources]`.
+The example pins `Libiconv_jll` to 1.18.0 in the app's `Project.toml`.
+With version 1.18.1 on Linux, JuliaC 0.3.12 reports unresolved calls to
+`string` and `convert` in `Libiconv_jll.__init__`. If your build reports
+these errors, use the same dependency and compatibility entries in your app.
+
 Use a separate environment for the build tools. From the repository root,
 start Julia and run:
 
@@ -78,9 +87,10 @@ commands should each print `4,10.0`.
 ```
 
 The second command advances one program in two chunks. It keeps the
-accumulated state between chunks. Keep the whole bundle together when
-moving it. If your app uses bundled artifacts, point `JULIA_DEPOT_PATH` to
-the bundle's `share/julia` directory when running it.
+accumulated state between chunks. Distribute the whole bundle, including
+its libraries. Build and test a bundle for each operating system and CPU
+architecture you support. If your app uses bundled artifacts, point
+`JULIA_DEPOT_PATH` to the bundle's `share/julia` directory when running it.
 
 ## Adapt the app to your model
 
@@ -91,7 +101,7 @@ entry point. Use the entry point to parse arguments, advance the program,
 and write the result. JuliaC loads the module during the build, so put the
 fixed scenario in `make_model()` and handle runtime data in the entry point.
 
-This compiler admits one ordinary object with at least one scheduled
+With its default arguments, `Compilation.prepare` admits one ordinary object with at least one scheduled
 application, and same-object scalar inputs and outputs. All scheduled
 applications run at every base step. Status values must be
 numeric bits values such as `Float32`, `Float64` or `Int`, and model and
@@ -106,11 +116,165 @@ same rules as `run!`. The model parameters, constants, initial status and
 environment rows are captured at build time. The example accepts the
 number of steps at runtime.
 
-Models that need multiple objects, an MTG, mounted instances, time-varying
-or spatial environments, environment commits, different cadences, temporal
-inputs, hard calls, initializers, distributed or stream-only outputs,
-topology edits, or retained histories can run through the ordinary
-PlantSimEngine API.
+For a scenario with several organs, an MTG, model calls or output histories,
+start from the growing-plant example below. Its prepared simulation also
+works for runs in which every organ is present from the start. The section
+on [types available during growth](@ref "Types available during growth")
+explains which bindings and outputs can be prepared from the declarations.
+
+### Prepare a growing plant
+
+Use `growth=true` when an application can create objects during the
+simulation, including its first step. Keep the growth rules, selectors
+and calls in the same `ModelSpec` declarations you use with `run!`.
+The growth model supplies the parent and initial values when it creates each
+organ. Model ports and the source cells present at preparation determine the
+storage types available to a new organ.
+
+```julia
+const simulation = Compilation.prepare(make_model(); growth=true, outputs=:all)
+```
+
+This returns a private `Simulation` at step zero. In the application's
+`@main`, call `continue!(simulation; steps)` or `step!(simulation)` as usual.
+Read an object's state with `final_state(simulation, id)` and its retained
+history through `outputs(simulation)`.
+
+#### From a bud to a measured leaf
+
+The runnable app in `examples/compiled_leaf_growth/src/PSELeafGrowth.jl`
+starts with one plant in an MTG and no leaves. Its three applications use
+the public `ModelSpec` and `CompositeModel` constructors.
+
+| Application | Runs on | Reads | Writes or calls |
+|---|---|---|---|
+| Emergence | Plant | Its own `Bud` | Advances `plant_day` and creates a leaf with its birth day and width |
+| Expansion | Leaf | Its birth day and the parent plant's day | Grows `width_mm` and calls the observation model on the same leaf |
+| Observation | Leaf | The live `width_mm` on that leaf | Publishes `observed_mm` |
+
+The architecture model keeps the bud's opening date and state on its plant.
+At emergence it calls `add_organ!(source_node(context), context, :/, :Leaf, 2;
+initial_status=(born_on=status.plant_day, width_mm=bud.initial_width_mm))`.
+PlantSimEngine registers the leaf and binds its models. The input and output
+declarations supply the concrete types. The two width ports share a
+`VariableContract` in millimetres. The expansion model owns the leaf's
+width and updates the same cell on later days. Its `run_call!` publishes
+the reader's measurement after each update.
+
+To adapt the example, assemble the growth model, its possible consumers and
+their calls before constructing the `CompositeModel`. To run emergence on
+every plant in a stand, use `on=Many(scale=:Plant)` and give each plant its
+own `Bud`. Only the emergence model reads that state. Each leaf reads its
+own parent's clock through `Ancestor(scale=:Plant)` and retains its own width.
+An architecture model can keep branch geometry and botanical annotations in
+the MTG. When another model needs a changing quantity, publish it through an
+output on the plant or organ where the consumer reads it.
+
+Instantiate `examples/compiled_leaf_growth` with Julia 1.13 and
+MultiScaleTreeGraph 0.16.1 or later in the 0.16 series. In Julia with that
+project active, obtain the reader's history from an ordinary simulation.
+
+```julia
+using PSELeafGrowth, PlantSimEngine
+sim = run!(PSELeafGrowth.make_model(); steps=4, outputs=:all)
+last.(outputs(sim)[(:observation, ObjectId(2), :observed_mm)]) # [1.5, 2.0, 2.5]
+```
+
+In the JuliaC build environment from above, build the executable.
+
+```julia
+bundle = Compilation.compile(abspath("examples", "compiled_leaf_growth");
+    destination=abspath("compiled-leaf-growth"), name="leaf-growth")
+```
+
+Run the same executable with two birth days and initial widths. Each line
+gives the simulation time, the width in millimetres and the reader's measurement.
+
+```console
+$ ./compiled-leaf-growth/bin/leaf-growth 2 1.5
+2.0,1.5,1.5
+3.0,2.0,2.0
+4.0,2.5,2.5
+$ ./compiled-leaf-growth/bin/leaf-growth 4 7.25
+4.0,7.25,7.25
+5.0,7.75,7.75
+6.0,8.25,8.25
+```
+
+The birth day and width are read at launch. The organ scale, port types,
+units and possible call target are known when JuliaC builds the executable.
+
+#### Types available during growth
+
+The preparer uses the ID types of registered objects and IDs named in
+`ModelSpec(...; on=...)`, the declared input and output types, and the possible
+callees for each application. For example, `on=Many(scale=:Leaf)` allows
+the initial plant to have zero leaves. The prepared simulation stores the
+types needed to attach the leaf model when a leaf appears. An application
+declared with `on=One(...)` requires exactly one target at preparation.
+Steps, organ counts and initial values can vary at runtime.
+
+Suppose a plant starts as `Object(:palm; scale=:Plant)` and its architecture
+model later registers leaves with IDs such as `(:palm, :Leaf, 1)`. The registry
+sees only a `Symbol` at step zero. If no application names a leaf ID, supply
+the future ID type once when preparing this scenario.
+
+```julia
+simulation = Compilation.prepare(model; growth=true,
+    object_id_types=(Tuple{Symbol,Symbol,Int},))
+```
+
+The trailing comma makes this a tuple containing one ID type. It covers
+different plant names, organ labels such as `:Leaf` and `:Internode`, and
+every integer slot. With numeric plant IDs, a leaf such as `(1, :Leaf, 7)`
+uses `Tuple{Int,Symbol,Int}`. Each object's scale selects the models that
+apply to it.
+Once the leaf exists, select it with `One(id=ObjectId((:palm, :Leaf, 1)))`.
+The MTG example above uses integer IDs for both the plant and its leaves, so
+its preparation already knows their type.
+
+If the declarations leave a port type undetermined, preparation reports the
+application or input involved.
+For example, the preparer can derive a new leaf's scalar inputs from a
+declared source and its local outputs from the model's ports. A custom
+environment binding that chooses its handle type at runtime needs additional
+information. The current interface reports this case when preparing a family
+with no targets yet. A writer present at step zero can keep distributing
+outputs when a later reader requests the history of one of its local outputs.
+A scene-wide light model can also start with zero leaves. Select the fixed
+scene with `on=One(id=:scene)` and declare its leaf flux with
+`Distributed(Default(0.0))` and `OutputTo(Many(SceneScope(); scale=:Leaf))`.
+When every destination uses a `Float64` cell for that flux, the first leaf
+receives its value at the next execution of the light model. A request for
+the flux history records that first sample.
+A distributed writer needs a representative at step zero for each combination
+of model type and object ID type on which it may run. If a fixed set of emitters
+sends values to a growing population, select the emitters by ID and the
+destinations by scale. For example, `on=Many(id=(7, :lamp), scale=:Emitter)`
+keeps the two emitters fixed while `OutputTo(Many(Subtree(); scale=:Leaf))`
+includes leaves born later under either emitter.
+
+For example, two parents may store the same field as `Float32` and
+`Float64`. A newborn leaf with a single live `One(Ancestor(...))` input
+can share either parent's reference, even if the initial plant has no
+leaves. If several scalar inputs can each change reference type, preparation
+requires examples of the possible combinations in the initial scene.
+Run the app's JuliaC safe build and compare its trajectories with ordinary
+Julia for the families your application creates.
+
+For a multi-object app that reads values from other organs, declare what the
+reader needs. For example, `ages=Required(Vector{Real})` with
+`Many(scale=(:Leaf, :Flower), var=:birth, from_status=true)` lets the reader
+use a leaf's `Float64` value and a flower's `Float32` value. Writing
+`ages=Default(Real[])` also asks PSE to make a private copy of the default.
+With Julia 1.13.3 and JuliaC 0.3.12, the safe verifier reports unresolved
+calls in `deepcopy(::Vector{Real})` even when that array starts empty.
+
+When a scenario mixes user-defined object ID types, selection uses
+`string(T)` to order the different families. If JuliaC reports an unresolved
+`show` in this lookup, a method such as `Base.string(::Type{MyLeafId}) = "MyLeafId"`
+on your own ID type supplies its label. PlantSimEngine already prepares labels
+for integer IDs, symbols and tuples of these types.
 
 If preparation rejects a model, read the reported application or feature
 and check it against this list. If JuliaC's safe verifier rejects a call,

@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+### Growing plants from an MTG
+
+When upgrading from v0.15.1, move the scientific values supplied at birth
+into `initial_status`. For example, a leaf that starts with 2.5 g of
+carbon and has a field tag can be created with
+
+```julia
+leaf = add_organ!(parent, model, :/, :Leaf, 2;
+    initial_status=(carbon_biomass=2.5,), attributes=(tag="L3",))
+```
+
+In v0.15.1, `add_organ!` merged MTG attributes and the result of the
+importer's `status(node)` into each newborn's status. The importer now
+runs only on the initial tree. Move any initialization it performed for
+newborns to the growth model, and remove the `use_status_adapter` keyword.
+Replace reads of `leaf.node` with `source_node(model, leaf)`. Inside a
+model kernel, `source_node(context)` gives the current object's node.
+
+To build a growing application, call
+`Compilation.prepare(model; growth=true)`. The model's existing ports,
+selectors and calls describe its future organs. The
+[compilation guide](docs/src/guides/compile_scenario.md#prepare-a-growing-plant)
+shows a plant starting without leaves and explains when to supply a future
+object ID type.
+
 ## v0.15.0
 
 ### Summary
@@ -374,9 +401,9 @@ to migrate mapping code to the newer API.
   `Integrate()` and `Aggregate()` behavior.
 - A dedicated benchmark suite for the multi-rate implementation.
 - A new multi-rate documentation track:
-  [introduction](/Users/rvezy/Documents/dev/PlantSimEngine/docs/src/multirate/introduction.md),
-  [step-by-step tutorial](/Users/rvezy/Documents/dev/PlantSimEngine/docs/src/multirate/multirate_tutorial.md),
-  and [advanced configuration](/Users/rvezy/Documents/dev/PlantSimEngine/docs/src/multirate/advanced_configuration.md).
+  [introduction](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/v0.14.0/docs/src/multirate/introduction.md),
+  [step-by-step tutorial](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/v0.14.0/docs/src/multirate/multirate_tutorial.md),
+  and [advanced configuration](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/v0.14.0/docs/src/multirate/advanced_configuration.md).
 
 ### Changed
 

@@ -20,6 +20,13 @@ diagnostics. Use `Diagnostics.input_value` to read the values,
 `Diagnostics.input_carrier` to inspect their container, and
 `Diagnostics.explain_bindings` to see where they come from.
 
+For a model running on a plant, an input such as
+`areas=Many(Self(); scale=:Leaf, var=:area, from_status=true)` stays empty
+even after leaves appear. Use `within=Subtree()` to read those leaves. If
+neither a source nor the input supplies a concrete element type, the empty
+collection has element type `Union{}`. For example,
+`sum(status.areas; init=0.0)` then returns `0.0`.
+
 !!! note "Reading the model examples"
     The examples below show code inside a model. A model stores its parameters
     in a Julia `struct`, declares its variables with `inputs_` and `outputs_`,
@@ -57,7 +64,10 @@ The returned `BoundMany` gives access to both values and their object IDs,
 without copying either. Its values are the same ones available through
 `status.irradiance`. Their order follows `ObjectId`, not the position of an
 organ on the plant. Use `irradiance[ObjectId(:leaf_12)]` to read that leaf's
-value, or an integer index to read a position in the collection.
+value, or an integer index to read a position in the collection. When two
+custom IDs print the same way, keep the original ID to retrieve its value.
+If two ID types have both the same qualified declaration and the same type
+label, give one family a distinct name or `string(T)` label before mixing them.
 
 Iterating over `irradiance` alone yields values. `zip(object_ids(irradiance),
 irradiance)` pairs each object ID with its value as the loop runs, without

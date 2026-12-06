@@ -30,6 +30,26 @@ function PSE.run!(::Middle, status, environment, constants, context)
     return nothing
 end
 
+struct ReentrantMiddle{C} <: AbstractSource_Evaluation_Middle_ProbeModel
+    owner_context::C
+    individual::Bool
+end
+PSE.outputs_(::ReentrantMiddle) = (middle_calls=0, outer_can_publish=false)
+function PSE.run!(model::ReentrantMiddle, status, environment, constants, context)
+    status.middle_calls += 1
+    leaves = call_targets(context, :leaf)
+    if status.middle_calls == 1
+        if model.individual
+            run_call!(only(call_targets(model.owner_context[], :middle)); publish=false)
+        else
+            run_call!(model.owner_context[], :middle; publish=false)
+        end
+        status.outer_can_publish = context.publication_allowed && leaves.publication_allowed
+    end
+    run_call!(only(leaves); publish=true)
+    return nothing
+end
+
 struct Owner{C} <: AbstractSource_Evaluation_Owner_ProbeModel
     mode::Symbol
     capture::C
@@ -39,6 +59,12 @@ function PSE.run!(model::Owner, status, environment, constants, context)
     status.owner_calls += 1
     model.capture[] = context
     if model.mode === :clock
+        return nothing
+    elseif model.mode === :reentrant_bulk
+        run_call!(context, :middle; publish=true)
+        return nothing
+    elseif model.mode === :reentrant_individual
+        run_call!(only(call_targets(context, :middle)); publish=true)
         return nothing
     elseif model.mode === :nested
         evaluated = evaluate_call!(context, :middle)
@@ -69,13 +95,15 @@ end
 
 function scene(mode; S=Float64)
     capture = Ref{Any}()
+    middle = mode in (:reentrant_bulk, :reentrant_individual) ?
+             ReentrantMiddle(capture, mode === :reentrant_individual) : Middle()
     model = CompositeModel(Object(:owner; scale=:Scene),
         Object(:middle; scale=:Plant, parent=:owner),
         Object(:leaf; scale=:Leaf, parent=:middle); applications=(
             ModelSpec(Owner(mode, capture); name=:owner, on=One(id=:owner), calls=(
                 leaf=One(id=:leaf, within=Subtree(), application=:leaf),
                 middle=One(id=:middle, within=Subtree(), application=:middle),)),
-            ModelSpec(Middle(); name=:middle, on=One(id=:middle),
+            ModelSpec(middle; name=:middle, on=One(id=:middle),
                 calls=(leaf=One(id=:leaf, within=Subtree(), application=:leaf),)),
             ModelSpec(Leaf(); name=:leaf, on=One(id=:leaf)),
         ), environment=(duration=Hour(1),), type_promotion=Dict(Float64 => S))
@@ -112,6 +140,21 @@ end
         end
         @test isequal(final_state(generated, Many()), final_state(normal, Many()))
         @test isequal(collect_outputs(generated; sink=nothing), collect_outputs(normal; sink=nothing))
+    end
+end
+
+@testset "reentrant generated calls preserve outer publication" begin
+    generated_run, _ = generated_executor(scene(:reentrant_bulk).model, :reentrant_source!)
+    for mode in (:reentrant_bulk, :reentrant_individual)
+        ordinary = run!(scene(mode).model; outputs=:all)
+        generated = Base.invokelatest(generated_run, scene(mode).model; outputs=:all)
+        for simulation in (ordinary, generated)
+            middle = final_state(simulation, :middle)
+            @test middle.middle_calls == 2 && middle.outer_can_publish
+            @test final_state(simulation, :leaf).leaf_calls == 2
+        end
+        stream = (:leaf, ObjectId(:leaf), :leaf_calls)
+        @test outputs(ordinary)[stream] == outputs(generated)[stream] == [(1.0, 2)]
     end
 end
 

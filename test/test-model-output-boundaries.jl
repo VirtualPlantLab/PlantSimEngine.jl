@@ -94,6 +94,35 @@ end
     end
 end
 
+@testset "final state copies the visible fields and preserves shared values" begin
+    leaf = Object(:leaf; scale=:Leaf, status=Status(
+        data=zeros(Int, 4), alias=Int[], matrix=zeros(Int, 2, 2), cycle=Any[], nullable=nothing,
+    ))
+    simulation = run!(CompositeModel(leaf, Object(:soil; status=Status(water=2.0))); steps=0)
+    live = model_status(simulation, :leaf)
+    # Establish the relationships on the registered status after preparation.
+    live.data .= 1:4
+    live.alias = live.data
+    live.matrix = reshape(live.data, 2, 2)
+    push!(live.cycle, live.cycle)
+
+    expected = deepcopy(NamedTuple(live))
+    snapshot = final_state(simulation, :leaf)
+    @test typeof(snapshot) === typeof(expected)
+    @test keys(snapshot) == keys(live)
+    @test snapshot.nullable === nothing
+    @test !haskey(snapshot, :water)
+    @test final_state(simulation, :soil) == (water=2.0,)
+    @test snapshot.data == expected.data
+    @test snapshot.data === snapshot.alias
+    @test snapshot.data !== live.data
+    @test snapshot.cycle !== live.cycle && only(snapshot.cycle) === snapshot.cycle
+    # Compare the relationship between reshaped arrays with Julia's own deepcopy.
+    snapshot.matrix[1] = expected.matrix[1] = 20
+    @test snapshot.data == expected.data
+    @test live.data[1] == 1
+end
+
 @testset "requested mutable initial values survive continuation and reentry" begin
     model = CompositeModel(
         Object(:scene; scale=:Scene),
@@ -423,11 +452,173 @@ end
     @test getproperty.(rows, :timestep) == [1, 2, 5, 6]
     @test getproperty.(rows, :value) == [1, 2, 5, 6]
     @test all(row -> row.object_id == :leaf, rows)
-    target = simulation.output_request_targets[
-        :plant_1_leaves
-    ][2][ObjectId(:leaf)]
+    target = simulation.output_requests[:plant_1_leaves].targets[ObjectId(:leaf)]
     @test [
         (membership.start_time, membership.end_time)
         for membership in target.memberships
     ] == [(0.0, 2.0), (5.0, 6.0)]
+end
+
+@testset "final state preserves shared reference cells and packed array storage" begin
+    leaf = Object(:leaf; status=Status(
+        columns=PlantSimEngine.RefVector{Float64}([Ref(0.0), Ref(0.0)]),
+        cells=Base.RefValue{Float64}[],
+        flags=falses(4),
+        matrix_flags=falses(2, 2),
+        chunks=UInt64[],
+    ))
+    simulation = run!(CompositeModel(leaf); steps=0)
+    live = model_status(simulation, :leaf)
+    cell = Ref(3.5)
+    live.columns = PlantSimEngine.RefVector{Float64}([cell, cell])
+    live.cells = parent(live.columns)
+    live.matrix_flags = reshape(live.flags, 2, 2)
+    live.chunks = getfield(live.flags, :chunks)
+
+    expected = deepcopy(NamedTuple(live))
+    snapshot = final_state(simulation, :leaf)
+    @test typeof(snapshot) === typeof(expected)
+    @test snapshot.columns == expected.columns
+    @test snapshot.flags == expected.flags
+    @test snapshot.matrix_flags == expected.matrix_flags
+    @test parent(snapshot.columns) === snapshot.cells
+    @test snapshot.cells[1] === snapshot.cells[2]
+    @test snapshot.cells[1] !== cell
+    @test getfield(snapshot.flags, :chunks) === snapshot.chunks
+    @test getfield(snapshot.matrix_flags, :chunks) === snapshot.chunks
+    @test snapshot.chunks !== live.chunks
+    snapshot.cells[1][] = 23.0
+    @test snapshot.columns[1] == snapshot.columns[2] == 23.0
+    @test cell[] == 3.5
+    snapshot.matrix_flags[1] = true
+    @test snapshot.flags[1]
+    @test !live.flags[1]
+    @test current_step(simulation) == 0
+end
+
+struct BoundarySnapshotSample
+    slot::Int
+end
+
+const boundary_sample_store = Float64[]
+function boundary_sample(value)
+    push!(boundary_sample_store, value)
+    return BoundarySnapshotSample(length(boundary_sample_store))
+end
+boundary_value(sample::BoundarySnapshotSample) = boundary_sample_store[sample.slot]
+
+function Base.deepcopy_internal(samples::Vector{BoundarySnapshotSample}, memo::IdDict)
+    haskey(memo, samples) && return memo[samples]::Vector{BoundarySnapshotSample}
+    result = similar(samples)
+    memo[samples] = result
+    for (i, sample) in pairs(samples)
+        # Repeated handles still describe one sample across different status fields.
+        result[i] = get!(memo, sample) do
+            boundary_sample(boundary_value(sample))
+        end::BoundarySnapshotSample
+    end
+    return result
+end
+
+@testset "final state preserves model-owned samples and shared storage" begin
+    empty!(boundary_sample_store)
+    data = collect(1:4)
+    shape = reshape(data, 2, 2)
+    backing = @static if isdefined(Core, :Memory)
+        (buffer=getfield(getfield(data, :ref), :mem),)
+    else
+        (;)
+    end
+    simulation = run!(CompositeModel(Object(:leaf; status=Status(;
+        samples=BoundarySnapshotSample[], alias=BoundarySnapshotSample[], shared=BoundarySnapshotSample[],
+        cycle=Any[], data=data, shape=shape, window=view(data, 2:3), backing...,
+    ))); steps=0, outputs=:none)
+    live = model_status(simulation, :leaf)
+    live.samples = [boundary_sample(2.5), boundary_sample(7.5)]
+    live.alias = live.samples
+    live.shared = [last(live.samples)]
+    push!(live.cycle, live.cycle)
+    live.shape = reshape(live.data, 2, 2)
+    live.window = view(live.data, 2:3)
+    @static if isdefined(Core, :Memory)
+        live.buffer = getfield(getfield(live.data, :ref), :mem)
+    end
+
+    reference = deepcopy(NamedTuple(live))
+    saved = final_state(simulation, :leaf)
+    boundary_sample_store[first(live.samples).slot] = 9.0
+    boundary_sample_store[last(live.samples).slot] = -3.0
+    @test typeof(saved) === typeof(reference)
+    @test boundary_value.(saved.samples) == boundary_value.(reference.samples) == [2.5, 7.5]
+    @test boundary_value(only(saved.shared)) == boundary_value(only(reference.shared)) == 7.5
+    @test last(saved.samples) === only(saved.shared)
+    @test saved.samples === saved.alias && saved.samples !== live.samples
+    @test only(saved.cycle) === saved.cycle && saved.cycle !== live.cycle
+    @test parent(saved.window) === saved.data && saved.data !== live.data
+    saved.shape[2] = reference.shape[2] = 21
+    @test saved.data == reference.data
+    @static if isdefined(Core, :Memory)
+        @test saved.buffer === getfield(getfield(saved.data, :ref), :mem)
+        @test saved.buffer !== live.buffer && saved.buffer[2] == 21
+    end
+    saved.window[1] = reference.window[1] = 15
+    @test saved.shape == reference.shape && live.data == 1:4
+end
+
+function Base.deepcopy_internal(source::Base.RefValue{BoundarySnapshotSample}, memo::IdDict)
+    haskey(memo, source) && return memo[source]::Base.RefValue{BoundarySnapshotSample}
+    copy = Ref{BoundarySnapshotSample}()
+    memo[source] = copy
+    isassigned(source) && (copy[] = boundary_sample(boundary_value(source[])))
+    return copy
+end
+
+@testset "final state honors model-defined Ref copies and Julia scalar semantics" begin
+    empty!(boundary_sample_store)
+    initial = boundary_sample(0.0)
+    status = Status(primary=Ref(initial), alias=Ref(initial), scalar=initial)
+    simulation = run!(CompositeModel(Object(:sample; status)); steps=0, outputs=:none)
+    live = model_status(simulation, :sample)
+    sample = boundary_sample(2.5)
+    live.primary = Ref(sample)
+    live.alias = live.primary
+    live.scalar = sample
+    oracle = deepcopy((primary=live.primary, alias=live.alias, scalar=live.scalar))
+    snapshot = final_state(simulation, :sample)
+    boundary_sample_store[sample.slot] = 9.0
+    @test snapshot.primary === snapshot.alias
+    @test oracle.primary === oracle.alias
+    @test snapshot.primary !== live.primary
+    @test boundary_value(snapshot.primary[]) == boundary_value(oracle.primary[]) == 2.5
+    @test snapshot.scalar === oracle.scalar === deepcopy(sample) === sample
+    @test boundary_value(snapshot.scalar) == 9.0
+end
+
+struct BoundarySamplePublication <: AbstractBoundary_Mutable_SourceModel end
+PlantSimEngine.inputs_(::BoundarySamplePublication) = NamedTuple()
+PlantSimEngine.outputs_(::BoundarySamplePublication) = (
+    local_samples=BoundarySnapshotSample[], leaf_samples=Distributed(Default(BoundarySnapshotSample[])),
+)
+function PlantSimEngine.run!(::BoundarySamplePublication, status, environment, constants, context)
+    targets = output_targets(context, (:leaf_samples,))
+    @test only(object_ids(targets)) == ObjectId(:leaf)
+    status.local_samples = [boundary_sample(2.5)]
+    targets.columns.leaf_samples[1] = [boundary_sample(7.5)]
+    return nothing
+end
+
+@testset "published plant and leaf histories retain model-owned samples" begin
+    empty!(boundary_sample_store)
+    writer = ModelSpec(BoundarySamplePublication(); name=:writer, on=One(id=:plant),
+        outputs_to=(OutputTo(Many(Subtree(); scale=:Leaf); vars=(:leaf_samples,)),))
+    model = CompositeModel(Object(:plant), Object(:leaf; scale=:Leaf, parent=:plant);
+        applications=(writer,))
+    sim = run!(model; steps=1, outputs=:all)
+    for (id, variable, expected) in ((:plant, :local_samples, 2.5), (:leaf, :leaf_samples, 7.5))
+        live = only(getproperty(model_status(sim, id), variable))
+        @test boundary_value(live) == expected
+        boundary_sample_store[live.slot] = -1.0
+        time, samples = only(outputs(sim)[(:writer, ObjectId(id), variable)])
+        @test time == 1.0 && boundary_value(only(samples)) == expected
+    end
 end

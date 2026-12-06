@@ -3,8 +3,6 @@ struct TimelineContext
     base_step_seconds::Float64
 end
 
-_time_from_step(i, ::TimelineContext) = float(i)
-
 timestep_hint(model::AbstractModel) = timestep_hint(typeof(model))
 timestep_hint(::Type{<:AbstractModel}) = nothing
 
@@ -140,7 +138,7 @@ function _base_step_seconds_from_environment_row(
     require_duration::Bool=false,
     context::String="environment",
 )
-    if hasproperty(row, :duration)
+    if _environment_row_hasproperty(row, :duration)
         duration = getproperty(row, :duration)
         seconds = _duration_to_seconds(duration)
         !isnothing(seconds) && return seconds
@@ -247,9 +245,4 @@ function _should_run_at_time(clock::ClockSpec, time::Float64)
     dt > 0.0 || error("Clock interval must be positive, got $(dt).")
     dt <= 1.0 && return true
     return isapprox(mod(time - phase, dt), 0.0; atol=1.0e-8, rtol=0.0)
-end
-
-function _window_start_for_clock(clock::ClockSpec, time::Float64)
-    dt = float(clock.dt)
-    return dt <= 1.0 ? time : time - dt + 1.0
 end
