@@ -492,9 +492,10 @@ function _object_descendant_ids(objects_by_id, root_id::ObjectId)
 end
 
 function _prepare_object_instances!(objects, instances)
+    instance_ids = Dict{Symbol,Vector{ObjectId}}()
+    isempty(instances) && return instance_ids
     objects_by_id = Dict(object.id => object for object in objects)
     claimed_ids = Dict{ObjectId,Symbol}()
-    instance_ids = Dict{Symbol,Vector{ObjectId}}()
     for instance in instances
         root_id = _instance_root_id(instance)
         haskey(objects_by_id, root_id) || error(
@@ -523,6 +524,10 @@ function _register_objects!(
     objects;
     status_values_materialized::Bool=false,
 )
+    # An empty registry with no supplied child lists gets one new child per
+    # successful registration. Scanning the growing sibling list would be quadratic.
+    new_children = isempty(model.registry.objects) && _no_status_conversion(model.status_conversion) &&
+                   all(object -> isempty(object.children), objects)
     pending = copy(objects)
     added = Object[]
     while !isempty(pending)
@@ -534,6 +539,7 @@ function _register_objects!(
                     model,
                     object;
                     status_values_materialized=status_values_materialized,
+                    new_child=new_children,
                 )
                 push!(added, object)
                 deleteat!(pending, index)
@@ -687,6 +693,7 @@ function _install_prepared_canonical_registry(model, manifest, ::Type{S}) where 
     previous = model.registry
     K = keytype(previous.objects)
     pending = Pair{Object,Union{Nothing,S}}[]
+    sizehint!(pending, length(previous.objects))
     for object in values(previous.objects)
         source = object.status
         _validate_prepared_initial_status(manifest, model, object, source, object.parent)
@@ -696,6 +703,11 @@ function _install_prepared_canonical_registry(model, manifest, ::Type{S}) where 
         ObjectFamily{K,S}(Union{Nothing,ObjectFamilyRow{K,S}}[]))
     store = ObjectFamilyStore(ClosedObjectFamilyCatalog(families, manifest),
         Dict{K,ObjectFamilyLocation}(), IdDict{Base.RefValue{Nothing},K}())
+    populated = count(pair -> !isnothing(last(pair)), pending)
+    sizehint!(families[1].rows, length(pending) - populated)
+    sizehint!(families[2].rows, populated)
+    sizehint!(store.locations, length(pending))
+    sizehint!(store.status_owners, populated)
     for (object, status) in pending
         _store_object_family_row!(store, object, object.id::K, status)
     end
@@ -1530,6 +1542,7 @@ end
     object::Object;
     parent=object.parent,
     status_values_materialized::Bool=false,
+    new_child::Bool=false,
 )
     registry = model.registry
     id = _index_object_id(registry.objects, object.id)
@@ -1538,11 +1551,11 @@ end
     if !isnothing(parent_id) && !haskey(registry.objects, parent_id)
         error("No model object with id `$(_object_id_text(parent_id))`.")
     end
-    return _register_object_status!(model, object, parent_id, status_values_materialized)
+    return _register_object_status!(model, object, parent_id, status_values_materialized, new_child)
 end
 
 function _register_object_status!(model::CompositeModel, object::Object,
-    parent_id, status_values_materialized::Bool)
+    parent_id, status_values_materialized::Bool, new_child::Bool)
     id = object.id::keytype(model.registry.objects)
     source_status = object.status
     source_status isa Union{Nothing,Status} || throw(ArgumentError(
@@ -1550,19 +1563,19 @@ function _register_object_status!(model::CompositeModel, object::Object,
     source_identity = isnothing(source_status) ? nothing : _status_identity(source_status)
     _validate_status_source_identity_available!(model, source_identity, id)
     if status_values_materialized || _no_status_conversion(model.status_conversion)
-        return Base.@inline _register_converted_status!(model, object, id, parent_id, source_identity, source_status)
+        return Base.@inline _register_converted_status!(model, object, id, parent_id, source_identity, source_status, new_child)
     end
     conversion_records = Dict{Any,Any}()
     converted = _convert_registered_status(model, id, source_status; conversion_records)
     converted isa Union{Nothing,Status} || throw(ArgumentError(
         "Converted object status must be a Status or nothing."))
-    registered = Base.@inline _register_converted_status!(model, object, id, parent_id, source_identity, converted)
+    registered = Base.@inline _register_converted_status!(model, object, id, parent_id, source_identity, converted, new_child)
     merge!(model.status_conversion_records, conversion_records)
     return registered
 end
 
 @inline function _register_converted_status!(model, object, id, parent_id,
-    identity::Union{Nothing,Base.RefValue{Nothing}}, converted::Union{Nothing,Status})
+    identity::Union{Nothing,Base.RefValue{Nothing}}, converted::Union{Nothing,Status}, new_child::Bool)
     catalog = model.registry.objects.catalog
     status = if catalog isa ClosedObjectFamilyCatalog
         manifest = catalog.status_manifest
@@ -1588,8 +1601,10 @@ end
                 )
     registry.ancestor_ids_by_object[id] = ancestors
     if !isnothing(parent_id)
-        parent_object = registry.objects[parent_id]
-        id in parent_object.children || push!(parent_object.children, id)
+        children = registry.objects[parent_id].children
+        if new_child || !(id in children)
+            push!(children, id)
+        end
     end
     return object
 end

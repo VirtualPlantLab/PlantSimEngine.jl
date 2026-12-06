@@ -13,6 +13,24 @@ Base.show(io::IO, ::Tuple{CustomDisplayedObjectKey,Symbol}) = print(io, "custom-
     end
 end
 
+@testset "Bulk registration preserves predeclared children" begin
+    parent = Object(:parent; children=[:trunk, :bud])
+    trunk = Object(:trunk; parent=:parent)
+    leaf = Object(:leaf; parent=:trunk)
+    model = CompositeModel(leaf, trunk, parent)
+    @test parent.children == ObjectId.([:trunk, :bud])
+    @test trunk.children == [ObjectId(:leaf)]
+    register_object!(model, Object(:bud; parent=:parent))
+    @test parent.children == ObjectId.([:trunk, :bud])
+
+    fresh = Object(:root)
+    branch = Object(:trunk; parent=:root)
+    CompositeModel(Object(:leaf; parent=:trunk), fresh, branch)
+    @test fresh.children == [ObjectId(:trunk)]
+    @test branch.children == [ObjectId(:leaf)]
+    @test_throws ErrorException CompositeModel(Object(:root), Object(:root))
+end
+
 PlantSimEngine.@process "object_identity_probe" verbose = false
 
 struct ObjectIdentityProbeModel{N,I} <: AbstractObject_Identity_ProbeModel
