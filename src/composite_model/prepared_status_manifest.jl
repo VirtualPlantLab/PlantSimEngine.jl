@@ -241,42 +241,43 @@ function _prepared_birth_recipes(S, applications, permissions, destinations, raw
     return recipes, all_routes
 end
 
-function _append_prepared_raw_contexts!(contexts, model, object, topology, application, route)
-    for candidate in _prepared_status_context_ids(model, application, route, object, topology)
+function _append_prepared_raw_contexts!(contexts, model, object, application, route)
+    for candidate in _prepared_status_context_ids(model, application, route, object, model)
         id = _index_object_id(model.registry.objects, candidate)
         _prepared_status_application_matches_id(model, model, application, id) || continue
-        _prepared_status_route_matches(model, object, topology, application, route, id) || continue
+        _prepared_status_route_matches(model, object, model, application, route, id) || continue
         push!(contexts, (route.slot, id, _prepared_status_variant_slot(application, id)))
     end
     return contexts
 end
 
-function _prepared_status_raw_signature(model, object, applications, permissions, destinations)
-    I = keytype(model.registry.objects)
-    id = _index_object_id(model.registry.objects, object.id)
-    topology = _prepared_status_topology(model, object, id, object.parent)
-    selected = Tuple{Int,Int}[(application.slot, _prepared_status_variant_slot(application, object.id))
-        for application in applications
-        if _prepared_status_application_matches(model, object, topology, application)]
-    routes = Tuple{Int,I,Int}[]
+function _prepared_status_raw_signature!(selected, routes, sources, model, object,
+    applications, permissions, destinations)
+    empty!(selected)
+    empty!(routes)
+    empty!(sources)
+    # This survey visits registered objects with their installed topology.
+    for application in applications
+        _prepared_status_application_matches(model, object, model, application) || continue
+        push!(selected, (application.slot, _prepared_status_variant_slot(application, object.id)))
+    end
     for plan in destinations
         application = only(a for a in applications if a.slot == plan.application_slot)
-        _append_prepared_raw_contexts!(routes, model, object, topology, application, plan)
+        _append_prepared_raw_contexts!(routes, model, object, application, plan)
     end
-    sources = Tuple{Int,I,Int}[]
     for (application, permission) in zip(applications, permissions), source in permission.sources
-        _append_prepared_raw_contexts!(sources, model, object, topology, application, source)
+        _append_prepared_raw_contexts!(sources, model, object, application, source)
     end
     labels = _prepared_status_object_labels(model, object, object.parent)
-    return (labels=(labels.scale, labels.kind, labels.species),
-        selected=selected, destinations=routes, sources=sources)
+    return (labels.scale, labels.kind, labels.species)
 end
 
 # Materialized source exports preserve the original supplied-data conversion
 # records. Their original TYPES still describe the numerical configuration even
 # when an unreconstructible callback was intentionally omitted from the export.
 function _prepared_status_raw_configured_references(model, object, names, references)
-    configured = copy(references)
+    isempty(model.status_conversion_records) && return references
+    configured = references
     for (index, name) in enumerate(names)
         key = _status_conversion_record_key(name;
             object_id=object.id, origin=:supplied_status)
@@ -294,9 +295,51 @@ function _prepared_status_raw_configured_references(model, object, names, refere
         # An unchanged VALUE type cannot justify changing the observed Ref
         # implementation (RefArray/custom Ref is not RefValue).
         eltype(R) === record.effective_type && continue
+        configured === references && (configured = copy(references))
         configured[index] = R
     end
     return configured
+end
+
+function _record_prepared_raw_family!(observed, labels, selected, routes, sources, names, references)
+    Family = eltype(observed)
+    sample = Family(labels, selected, routes, sources, names, references)
+    any(previous -> _same_prepared_raw_family(previous, sample), observed) && return
+    # The next object reuses these buffers. Only a distinct family retains copies.
+    push!(observed, Family(labels, copy(selected), copy(routes), copy(sources), copy(names), copy(references)))
+    return
+end
+
+function _collect_supplied_references!(names, references, status::Status)
+    empty!(names)
+    empty!(references)
+    for name in propertynames(status)
+        push!(names, name)
+        push!(references, typeof(refvalue(status, name)))
+    end
+end
+
+function _observe_prepared_raw_families(model, applications, permissions, destinations)
+    I = keytype(model.registry.objects)
+    observed = PreparedRawStatusFamily{I}[]
+    selected = Tuple{Int,Int}[]
+    routes = Tuple{Int,I,Int}[]
+    sources = Tuple{Int,I,Int}[]
+    names = Symbol[]
+    references = DataType[]
+    for object in values(model.registry.objects)
+        status = object.status
+        status isa Status || continue
+        _collect_supplied_references!(names, references, status)
+        labels = _prepared_status_raw_signature!(selected, routes, sources,
+            model, object, applications, permissions, destinations)
+        _record_prepared_raw_family!(observed, labels, selected, routes, sources, names, references)
+        configured = _prepared_status_raw_configured_references(model, object, names, references)
+        if configured !== references
+            _record_prepared_raw_family!(observed, labels, selected, routes, sources, names, configured)
+        end
+    end
+    return observed
 end
 
 function _add_supplied_status_fields!(names, refs, raw)
@@ -333,29 +376,7 @@ function _prepare_status_manifest(model, authored, program, input_plans, raw_bas
         end
     end
     raw = if isnothing(raw_basis)
-        I = keytype(model.registry.objects)
-        observed = PreparedRawStatusFamily{I}[]
-        for object in values(model.registry.objects)
-            source = object.status
-            source isa Status || continue
-            raw_names = Symbol[name for name in propertynames(source)]
-            raw_refs = DataType[typeof(refvalue(source, name)) for name in raw_names]
-            signature = _prepared_status_raw_signature(model, object, applications, permissions, destinations)
-            entry = PreparedRawStatusFamily{I}(signature.labels, signature.selected,
-                signature.destinations, signature.sources, raw_names, raw_refs)
-            any(previous -> _same_prepared_raw_family(previous, entry), observed) ||
-                push!(observed, entry)
-            configured_refs = _prepared_status_raw_configured_references(
-                model, object, raw_names, raw_refs)
-            if configured_refs != raw_refs
-                configured = PreparedRawStatusFamily{I}(signature.labels,
-                    signature.selected, signature.destinations, signature.sources,
-                    raw_names, configured_refs)
-                any(previous -> _same_prepared_raw_family(previous, configured), observed) ||
-                    push!(observed, configured)
-            end
-        end
-        observed
+        _observe_prepared_raw_families(model, applications, permissions, destinations)
     else
         # A force refresh must not promote materialized defaults or aliases to
         # new RAW permissions. Preserve the genuine constructor-owned evidence.
