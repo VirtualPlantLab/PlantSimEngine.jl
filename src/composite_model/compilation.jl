@@ -1907,7 +1907,10 @@ function Base.similar(values::PreparedInputBindings{B}, ::Type{B}, dims::Dims{1}
 end
 Base.resize!(values::PreparedInputBindings, n::Integer) = (resize!(values.entries, n); values)
 Base.empty!(values::PreparedInputBindings) = (empty!(values.entries); values)
-Base.sizehint!(values::PreparedInputBindings, n::Integer) = (sizehint!(values.entries, n); values)
+function Base.sizehint!(values::PreparedInputBindings, n::Integer; kwargs...)
+    sizehint!(values.entries, n; kwargs...)
+    return values
+end
 Base.deleteat!(values::PreparedInputBindings, indices) = (deleteat!(values.entries, indices); values)
 
 struct CompiledTemporalInput{B,S,I,R}

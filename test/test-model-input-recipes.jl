@@ -548,6 +548,14 @@ end
         @test PSE._with_model_input_binding(identity, prototype, b) === b
         @test (@inferred PSE._with_model_input_binding(x -> x.slot, prototype, b)) == b.slot
     end
+    # Publishing each newborn's bindings should reuse the reserved storage.
+    buffered = similar(prototype, 0)
+    sizehint!(buffered, 256)
+    push!(buffered, first(single))
+    storage = pointer(buffered.entries)
+    append!(buffered, single)
+    @test pointer(buffered.entries) == storage
+    @test buffered[2:end] == single
     partial = PSE._prepared_input_bindings(2, [(1, typeof(first(single)))])
     @test length(partial.family_by_slot) == 2
     @test iszero(partial.family_by_slot[2])
