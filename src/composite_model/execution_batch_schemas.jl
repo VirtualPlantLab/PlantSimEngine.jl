@@ -416,16 +416,38 @@ end
     return targets.execution_batches_materialized ? something(targets.execution_batches) : nothing
 end
 
-function _materialize_call_execution_batches!(schema::PreparedExecutionBatchSchema,
+@inline function _prepared_call_batches_current(targets::CallTargets)
+    return targets.execution_batches_materialized &&
+           _call_targets_preparation_is_current(targets, targets.compiled,
+               targets.environment_bindings, targets.temporal_streams,
+               targets.output_retention, targets.constants)
+end
+
+@inline function _materialize_call_execution_batches!(schema::PreparedExecutionBatchSchema,
+    targets::CallTargets,
+)
+    # A public refresh can replace either owner without a topology change.
+    # A pending lifecycle event still needs the ordinary pre-barrier rules.
+    model = targets.compiled.model
+    if targets.tracks_full_membership &&
+       compiled_bindings(model) === targets.compiled &&
+       !environment_bindings_dirty(model) &&
+       compiled_environment_bindings(model) === targets.environment_bindings &&
+       targets.environment_bindings.environment_revision == model.environment_revision &&
+       _environment_bindings_match_compiled(targets.environment_bindings, targets.compiled) &&
+       _prepared_call_batches_current(targets)
+        return something(targets.execution_batches)
+    end
+    return _refresh_prepared_call_batches!(schema, targets)
+end
+
+@noinline function _refresh_prepared_call_batches!(schema::PreparedExecutionBatchSchema,
     targets::CallTargets,
 )
     if targets.tracks_full_membership
         _synchronize_tracked_call_targets!(targets)
     end
-    targets.execution_batches_materialized &&
-        _call_targets_preparation_is_current(targets, targets.compiled,
-            targets.environment_bindings, targets.temporal_streams,
-            targets.output_retention, targets.constants) && return something(targets.execution_batches)
+    _prepared_call_batches_current(targets) && return something(targets.execution_batches)
     if targets.tracks_full_membership
         _observe_compiled_call_membership!(targets.compiled, targets.binding;
             resolve_current=!bindings_dirty(targets.compiled.model))

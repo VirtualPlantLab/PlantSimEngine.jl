@@ -285,7 +285,9 @@ _status_view_initial_mode(::Type{B}) where {B<:CompiledModelInputBinding} =
 function _status_view_initial_matches(::Type{I}, value, ::Val{MANY}) where {I,MANY}
     MANY || return typeof(value) === I
     value isa Vector{Any} || return false
-    isempty(value) && return I === Vector{Any}
+    # No sample to narrow. The view matcher already checks the exact binding
+    # (including the producer's carrier), even when membership is empty.
+    isempty(value) && return I <: Vector
     first_type = typeof(first(value))
     homogeneous = all(item -> typeof(item) === first_type, value)
     I <: Vector || return false
@@ -306,7 +308,7 @@ function _status_view_storage_matches(::Type{S}, recipe::_TemporalStatusViewReci
     recipe.many || return typeof(recipe.storage) === S
     values = recipe.storage
     values isa Vector{Any} || return false
-    isempty(values) && return S === RefVector{Any}
+    isempty(values) && return S <: RefVector
     first_type = typeof(first(values))
     homogeneous = all(value -> value isa first_type, values)
     return homogeneous ? S <: RefVector && eltype(S) === first_type :
@@ -515,17 +517,21 @@ end
 
 # Open preparation discovers the real component types, then uses exactly the
 # same typed construction function as a finite family. No scientific replay.
+function _empty_temporal_element_type(recipe::_TemporalStatusViewRecipe)
+    carrier = recipe.binding.carrier
+    return carrier isa RefVector ? eltype(carrier) : Any
+end
 function _open_status_view_initial_type(recipe::_TemporalStatusViewRecipe)
     recipe.many || return typeof(recipe.initial)
     values = recipe.initial
-    isempty(values) && return Vector{Any}
+    isempty(values) && return Vector{_empty_temporal_element_type(recipe)}
     T = typeof(first(values))
     return all(value -> value isa T, values) ? Vector{T} : Vector{Any}
 end
 function _open_status_view_storage_type(recipe::_TemporalStatusViewRecipe)
     recipe.many || return typeof(recipe.storage)
     values = recipe.storage
-    isempty(values) && return RefVector{Any}
+    isempty(values) && return RefVector{_empty_temporal_element_type(recipe)}
     T = typeof(first(values))
     return all(value -> value isa T, values) ? RefVector{T} :
         ObjectRefVector{Vector{Base.RefValue}}

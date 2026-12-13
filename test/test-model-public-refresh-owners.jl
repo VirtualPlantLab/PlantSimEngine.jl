@@ -435,3 +435,88 @@ end
 end
 
 end
+
+module SampledManualCallChecks
+
+using PlantSimEngine, Test
+const PSE = PlantSimEngine
+PSE.@process "sampled_manual_probe" verbose=false
+PSE.@process "sampled_manual_owner" verbose=false
+
+struct Probe <: AbstractSampled_Manual_ProbeModel
+    factor::Float64
+end
+PSE.inputs_(::Probe) = (;)
+PSE.outputs_(::Probe) = (value=0.0,)
+PSE.environment_inputs_(::Probe) = (T=0.0,)
+function PSE.run!(model::Probe, status, environment, constants, context)
+    status.value += model.factor * environment.T
+    return nothing
+end
+
+struct Owner <: AbstractSampled_Manual_OwnerModel end
+PSE.inputs_(::Owner) = (;)
+PSE.outputs_(::Owner) = (observed=0.0, factor=0.0, shared=false)
+function PSE.run!(::Owner, status, environment, constants, context)
+    status.factor = call_model(context, :probe).factor
+    view = call_targets(context, :probe)
+    result = run_call!(context, :probe; sampled_environment=(T=3.0,))
+    status.shared = result === view
+    status.observed = only(result).status.value
+    return nothing
+end
+
+probe(factor) = ModelSpec(Probe(factor); name=:probe, on=One(id=:leaf))
+start(model, prepared) = prepared ? Compilation.prepare(model; growth=true, outputs=:all) :
+    run!(model; steps=0, outputs=:all)
+
+@testset "sampled Self calls follow a same-type replacement without a topology change" begin
+    for prepared in (false, true)
+        model = CompositeModel(Object(:leaf; scale=:Leaf); environment=(T=1.0,),
+            applications=(ModelSpec(Owner(); name=:owner, on=One(id=:leaf),
+                calls=(probe=One(Self(); application=:probe),)), probe(2.0)))
+        sim = start(model, prepared)
+        active = runtime_model(sim)
+        step!(sim)
+        state = model_status(active, :leaf)
+        @test (state.factor, state.observed, state.shared) == (2.0, 6.0, true)
+        active.applications[2] = probe(5.0)
+        Advanced.refresh_bindings!(active; force=true)
+        step!(sim)
+        state = model_status(active, :leaf)
+        @test (state.factor, state.observed, state.shared) == (5.0, 21.0, true)
+        @test outputs(sim)[(:owner, ObjectId(:leaf), :observed)] == [(1.0, 6.0), (2.0, 21.0)]
+        @test isempty(get(outputs(sim), (:probe, ObjectId(:leaf), :value), ()))
+    end
+end
+
+struct Creator <: AbstractSampled_Manual_OwnerModel end
+PSE.inputs_(::Creator) = (;)
+PSE.outputs_(::Creator) = (observed=0.0,)
+function PSE.run!(::Creator, status, environment, constants, context)
+    child = register_object!(runtime_model(context),
+        Object(:born; scale=:Leaf, parent=:plant, status=Status(value=0.0)))
+    targets = run_call!(context, :leaves; objects=child, sampled_environment=(T=7.0,))
+    status.observed = only(targets).status.value
+    return nothing
+end
+
+@testset "a sampled targeted newborn call runs before the topology barrier" begin
+    for prepared in (false, true)
+        model = CompositeModel(Object(:plant; scale=:Plant),
+            Object(:existing; scale=:Leaf, parent=:plant, status=Status(value=0.0));
+            environment=(T=1.0,), applications=(
+                ModelSpec(Creator(); name=:owner, on=One(id=:plant),
+                    calls=(leaves=Many(Subtree(); scale=:Leaf, application=:probe),)),
+                ModelSpec(Probe(2.0); name=:probe, on=Many(scale=:Leaf))))
+        sim = start(model, prepared)
+        step!(sim)
+        active = runtime_model(sim)
+        @test model_status(active, :plant).observed == 14.0
+        @test model_status(active, :born).value == 14.0
+        @test model_status(active, :existing).value == 0.0
+        @test isempty(get(outputs(sim), (:probe, ObjectId(:born), :value), ()))
+    end
+end
+
+end

@@ -1882,6 +1882,11 @@ _model_output_stream_type(retention, application_id, variable, T) =
     _model_dependency_only_output(retention, application_id, variable) ?
     TemporalDependencyBuffer{T} : Vector{Tuple{Float64,T}}
 
+# A future temporal dependency may not belong to today's retention plan yet.
+_prospective_temporal_stream_type(retention, application_id, variable, T) =
+    isnothing(retention) || retention.retain_all || (application_id, variable) in retention.requested_outputs ?
+    Vector{Tuple{Float64,T}} : TemporalDependencyBuffer{T}
+
 function _model_new_output_stream(
     value::T,
     retention,
@@ -3305,12 +3310,29 @@ function _runtime_temporal_source_stream(
     return stream
 end
 
+# Discovery runs before any member necessarily exists. A named producer
+# already determines the stream family. Unfiltered reads may also use raw
+# status. Both need a resizable container, not a zero-length tuple schema.
+function _empty_temporal_source_streams(input, retention)
+    binding = input.binding
+    T = eltype(input.initial)
+    S = isempty(binding.source_application_ids) ? Nothing : Union{}
+    for id in binding.potential_source_application_ids
+        Stream = _prospective_temporal_stream_type(retention, id, binding.source_var, T)
+        S = Union{S,Stream}
+    end
+    return S[]
+end
+
 function _runtime_temporal_input(
     temporal_input::CompiledTemporalInput,
     streams,
+    retention,
 )
     binding = temporal_input.binding
     if binding.multiplicity == :many
+        isempty(binding.source_ids) && return RuntimeTemporalInput(
+            temporal_input, _empty_temporal_source_streams(temporal_input, retention))
         source_streams = Any[
             _runtime_temporal_source_stream(streams, temporal_input, index)
             for index in eachindex(binding.source_ids)
@@ -3326,12 +3348,12 @@ function _runtime_temporal_input(
     )
 end
 
-_runtime_model_temporal_inputs(temporal_inputs::Tuple, ::Nothing) =
+_runtime_model_temporal_inputs(temporal_inputs::Tuple, ::Nothing, retention) =
     temporal_inputs
 
-function _runtime_model_temporal_inputs(temporal_inputs::Tuple, streams)
+function _runtime_model_temporal_inputs(temporal_inputs::Tuple, streams, retention)
     return Tuple(
-        _runtime_temporal_input(temporal_input, streams)
+        _runtime_temporal_input(temporal_input, streams, retention)
         for temporal_input in temporal_inputs
     )
 end
@@ -3665,7 +3687,7 @@ function _new_model_execution_target(::Val{Target}, actual_application, actual, 
     call_schema,
 ) where {Target}
     input_bindings = isnothing(Target) ?
-        _runtime_model_temporal_inputs(actual.status_view.temporal_inputs, owner.temporal_streams) :
+        _runtime_model_temporal_inputs(actual.status_view.temporal_inputs, owner.temporal_streams, owner.output_retention) :
         _prepared_runtime_temporal_inputs(fieldtype(Target,:input_bindings),
             actual.status_view.temporal_inputs,owner.temporal_streams)
     output_bindings = if isnothing(Target)
@@ -5880,12 +5902,26 @@ end
     )
 end
 
+# Read the current cohort row after materialization. A lifecycle refresh can
+# replace the row's contents even when the object and model types are unchanged.
+@inline function _single_local_call_batch(targets::CallTargets, batches)
+    if targets.binding.selector isa One && targets.binding.matcher.scope isa Self &&
+       targets.tracks_full_membership && isconcretetype(eltype(batches)) &&
+       length(batches) == 1 && length(first(batches).targets) == 1
+        return first(batches)
+    end
+    return nothing
+end
+
 @inline function _selected_call_model(targets, context::RunContext, name::Symbol)
     targets = _synchronized_named_call(targets, context, name)
     _compiled_call_mode(targets.binding) === :manual ||
         _initializer_requires_dedicated_api(context, name)
-    length(targets) == 1 || _call_model_target_count_error(name, targets)
-    return _single_call_model(targets, _materialize_call_execution_batches!(targets))
+    batches = _materialize_call_execution_batches!(targets)
+    batch = _single_local_call_batch(targets, batches)
+    isnothing(batch) || return batch.targets[1].model
+    _call_target_count(targets, batches) == 1 || _call_model_target_count_error(name, targets)
+    return _single_call_model(targets, batches)
 end
 
 @inline Base.@constprop :aggressive function call_model(context::RunContext, name::Symbol)
@@ -7063,14 +7099,16 @@ function _run_call_targets!(
     # Read task-local evaluation state once for the complete homogeneous batch,
     # rather than repeating the lookup at every target and publication clock.
     frame = _active_call_evaluation()
-    _run_compiled_call_batches!(
-        targets,
-        _materialize_call_execution_batches!(targets),
-        publish,
-        sampled_environment,
-        environment,
-        frame,
-    )
+    batches = _materialize_call_execution_batches!(targets)
+    if !publish && !(sampled_environment isa UnspecifiedModelEnvironment)
+        batch = _single_local_call_batch(targets, batches)
+        if !isnothing(batch)
+            _run_compiled_call_target!(targets, batch.application, batch.targets[1],
+                false, sampled_environment, environment, frame)
+            return targets
+        end
+    end
+    _run_compiled_call_batches!(targets, batches, publish, sampled_environment, environment, frame)
     if publish && targets.publication_allowed
         # The declared call completed even when its Many selection was empty.
         # Per-target publications above still distinguish objects included in

@@ -204,8 +204,8 @@ function _prospective_lagged_source(simulation, application, plan, T)
     mandatory || _prospective_batch_error(application,
         "lagged input `$(plan.input)` can read either raw status or a producer")
     retention = simulation.output_retention
-    streams = unique(retention.retain_all || (id,plan.source_var) in retention.requested_outputs ?
-        Vector{Tuple{Float64,T}} : TemporalDependencyBuffer{T} for id in sources)
+    streams = unique(_prospective_temporal_stream_type(retention, id, plan.source_var, T)
+        for id in sources)
     length(streams) == 1 || _prospective_batch_error(application,
         "lagged input `$(plan.input)` admits producers with different stream storage")
     return only(streams)

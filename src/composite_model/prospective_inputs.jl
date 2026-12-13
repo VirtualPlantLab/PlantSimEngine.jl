@@ -63,7 +63,15 @@ function _prospective_plan_input_families(simulation, plan)
 end
 
 function _prospective_input_families(simulation::Simulation)
-    pairs = Tuple{Int,DataType}[(binding.slot, typeof(binding)) for binding in simulation.compiled.input_bindings]
+    pairs = Tuple{Int,DataType}[]
+    for binding in simulation.compiled.input_bindings
+        if binding.carrier_hint === :temporal_stream && binding.selector isa Many &&
+                isempty(binding.source_ids) && !(binding.carrier isa RefVector)
+            throw(ArgumentError("Empty temporal Many input `$(binding.input)` on application " *
+                "`$(binding.application_id)` requires a single concrete source element type."))
+        end
+        push!(pairs, (binding.slot, typeof(binding)))
+    end
     for plan in simulation.compiled.scenario_plan.input_plans
         for B in _prospective_plan_input_families(simulation, plan)
             push!(pairs, (plan.slot, B))

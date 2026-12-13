@@ -2272,6 +2272,14 @@ function refresh_bindings!(
     force::Bool=false,
     performance=nothing,
 )
+    # A running prepared simulation keeps its finite binding and view families.
+    # Rebuild their contents on force without switching to open storage.
+    current = getfield(model, :binding_cache)
+    if force && current isa CompiledCompositeModel && !isnothing(current.status_view_schema)
+        return _refresh_bindings!(model; force, performance,
+            input_binding_storage=similar(current.input_bindings, 0),
+            status_view_schema=current.status_view_schema)
+    end
     return _refresh_bindings!(model; force, performance)
 end
 

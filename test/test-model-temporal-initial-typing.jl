@@ -93,10 +93,17 @@ end
         @test all(group -> isconcretetype(eltype(group.batches)), sim.execution_plan.groups)
     end
 end
-@testset "empty memberships can acquire a concrete schema" begin
-    for T in (Float32, Float64)
-        model = fixture(T; empty=true)
-        sim = run!(model; steps=1, outputs=:all)
+@testset "empty temporal Many keeps its declared family across births and removals" begin
+    leaf_output = OutputRequest(Many(scale=:Leaf), :signal; application=:source)
+    scene_output = OutputRequest(One(scale=:Scene), :total; application=:consumer)
+    for T in (Float32, Float64), retention in (:all, :none, leaf_output, scene_output), prepared in (false, true)
+        scene = fixture(T; empty=true)
+        sim = prepared ? PSE.Compilation.prepare(scene; growth=true, outputs=retention) :
+            run!(scene; steps=0, outputs=retention)
+        model = sim.model
+        step!(sim)
+        @test input(sim).initial isa Vector{T}
+        @test input(sim).reference[] isa PSE.RefVector{T}
         @test isempty(input(sim).initial)
         @test final_state(sim, :scene).total === zero(T)
         register_object!(model, Object(:a; scale=:Leaf, status=Status(signal=T(7))); parent=:scene)
@@ -104,6 +111,30 @@ end
         @test input(sim).initial isa Vector{T}
         @test input(sim).initial == T[7]
         @test final_state(sim, :scene).total === T(7)
+        register_object!(model, Object(:b; scale=:Leaf, status=Status(signal=T(10))); parent=:scene)
+        step!(sim)
+        @test input(sim).initial == T[7, 10]
+        @test final_state(sim, :scene).total === T(18)
+        remove_object!(model, :a)
+        remove_object!(model, :b)
+        step!(sim)
+        @test isempty(input(sim).initial)
+        @test input(sim).reference[] isa PSE.RefVector{T}
+        @test final_state(sim, :scene).total === zero(T)
+        register_object!(model, Object(:c; scale=:Leaf, status=Status(signal=T(20))); parent=:scene)
+        step!(sim)
+        @test final_state(sim, :scene).total === T(20)
+        if retention === :all || retention === scene_output
+            @test outputs(sim)[(:consumer, ObjectId(:scene), :total)] ==
+                [(1.0, T(0)), (2.0, T(7)), (3.0, T(18)), (4.0, T(0)), (5.0, T(20))]
+        else
+            @test !haskey(outputs(sim), (:consumer, ObjectId(:scene), :total))
+        end
+        if retention === :all || retention === leaf_output
+            @test outputs(sim)[(:source, ObjectId(:a), :signal)] == [(2.0, T(8)), (3.0, T(9))]
+        else
+            @test outputs(sim)[(:source, ObjectId(:c), :signal)] isa PSE.TemporalDependencyBuffer{T}
+        end
     end
 end
 @testset "heterogeneous snapshots never convert values into the first schema" begin
