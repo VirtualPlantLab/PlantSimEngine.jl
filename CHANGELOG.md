@@ -27,6 +27,14 @@ selectors and calls describe its future organs. The
 shows a plant starting without leaves and explains when to supply a future
 object ID type.
 
+### Independent simulations
+
+Passing the same mutable `Object` to two live models now raises an
+`ArgumentError`. The second model could previously replace the first
+model's status or change its topology. Create new objects with the same IDs
+for each scenario, or copy their current state with `deepcopy`. You can still
+reuse model definitions and explicitly share references between statuses.
+
 ## v0.15.0
 
 ### Summary

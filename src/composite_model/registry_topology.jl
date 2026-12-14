@@ -12,6 +12,28 @@ Base.setindex!(v::ObjectRefVector, value, i::Int) = (v.refs[i][] = value)
 Base.parent(v::ObjectRefVector) = v.refs
 Base.dataids(v::ObjectRefVector) = Base.dataids(parent(v))
 
+# The registry holds the only strong reference to its lifetime. Objects share
+# one weak link, so keeping a leaf cannot keep the whole scene alive.
+mutable struct _ObjectOwner
+    link::Union{Nothing,WeakRef}
+end
+
+mutable struct _RegistryLifetime
+    owner::_ObjectOwner
+    function _RegistryLifetime(owner=_ObjectOwner(nothing))
+        lifetime = new(owner)
+        owner.link = WeakRef(lifetime)
+        return lifetime
+    end
+end
+
+# Copying an object alone detaches it. A model copy reconnects every copied
+# object to the same new lifetime, regardless of traversal order.
+Base.deepcopy_internal(owner::_ObjectOwner, memo::IdDict) =
+    get!(() -> _ObjectOwner(nothing), memo, owner)::_ObjectOwner
+Base.deepcopy_internal(lifetime::_RegistryLifetime, memo::IdDict) =
+    get!(() -> _RegistryLifetime(Base.deepcopy_internal(lifetime.owner, memo)), memo, lifetime)::_RegistryLifetime
+
 """
     Object(id; scale=nothing, kind=nothing, species=nothing, name=nothing,
            parent=nothing, children=ObjectId[], geometry=nothing,
@@ -27,8 +49,11 @@ Supply initial model values with [`Status`](@ref). Models can share fixed
 parameters while each object owns its changing state. `geometry` may hold
 the spatial information needed by an environment provider or visualization.
 
-Pass objects to [`CompositeModel`](@ref) with their model applications. For
-changes during a simulation, use [`register_object!`](@ref),
+Each mutable `Object` belongs to one [`CompositeModel`](@ref) at a time.
+Create fresh objects with the same IDs for independent simulations, or use
+`deepcopy(object)` for a detached copy of its current state.
+
+For changes during a simulation, use [`register_object!`](@ref),
 `remove_object!`, and `reparent_object!` so the runtime can
 refresh affected connections.
 """
@@ -43,6 +68,20 @@ mutable struct Object
     geometry::Any
     status::Any
     applications::Any
+    _owner::Union{Nothing,_ObjectOwner}
+
+    function Object(id, scale, kind, species, name, parent, children, geometry, status, applications)
+        return new(id, scale, kind, species, name, parent, children, geometry, status, applications, nothing)
+    end
+end
+
+@inline function _require_unregistered_object(object::Object)
+    owner = object._owner
+    isnothing(owner) && return
+    link = owner.link
+    (isnothing(link) || isnothing(link.value)) && return
+    throw(ArgumentError("This Object already belongs to a CompositeModel. " *
+        "Use a fresh Object or deepcopy the object for an independent scenario."))
 end
 
 """
@@ -228,6 +267,7 @@ end
 include("object_families.jl")
 
 mutable struct ObjectRegistry{O}
+    const lifetime::_RegistryLifetime
     objects::O
     by_scale::Dict{Symbol,Set{ObjectId}}
     by_kind::Dict{Symbol,Set{ObjectId}}
@@ -236,6 +276,7 @@ mutable struct ObjectRegistry{O}
 end
 
 ObjectRegistry() = ObjectRegistry(
+    _RegistryLifetime(),
     ObjectFamilyStore(),
     Dict{Symbol,Set{ObjectId}}(),
     Dict{Symbol,Set{ObjectId}}(),
@@ -470,6 +511,8 @@ function _collect_model_items(items, instances)
     end
     ids = Set{ObjectId}()
     for object in objects
+        # Check the whole batch before assigning labels or changing topology.
+        _require_unregistered_object(object)
         object.id in ids && error("CompositeModel contains object id `$(_object_id_text(object.id))` more than once.")
         push!(ids, object.id)
     end
@@ -584,22 +627,35 @@ function CompositeModel(
     _status_values_materialized::Bool=false,
     _status_conversion_records=nothing,
 )
-    model = _assemble_composite_model(
-        items...;
-        applications, instances, environment, source_adapter,
-        type_promotion, status_transform, _status_conversion,
-        _status_values_materialized, _status_conversion_records,
-    )
-    preparation = _scenario_preparation(model)
-    return _install_prepared_canonical_registry(model, preparation)
+    return _with_model_registry(items, instances; applications, environment, source_adapter,
+        type_promotion, status_transform, _status_conversion, _status_values_materialized,
+        _status_conversion_records) do model
+        _install_prepared_canonical_registry(model, _scenario_preparation(model))
+    end
 end
 
-# Graph-editor transactions also use this assembler, then finalize authored
-# preparation once after their last configuration mutation.
-function _assemble_composite_model(
-    items::Union{Object,ObjectInstance}...;
+# Graph-editor transactions finalize preparation after their last edit.
+_assemble_composite_model(items::Union{Object,ObjectInstance}...; instances=(), kwargs...) =
+    _with_model_registry(identity, items, instances; kwargs...)
+
+function _with_model_registry(f, items, instances; kwargs...)
+    objects, mounted_instances = _collect_model_items(items, instances)
+    registry = ObjectRegistry()
+    # Reserve the batch before an override, conversion or declaration can reenter.
+    for object in objects
+        object._owner = registry.lifetime.owner
+    end
+    try
+        return f(_assemble_registered_model(registry, objects, mounted_instances; kwargs...))
+    catch
+        registry.lifetime.owner.link = nothing
+        rethrow()
+    end
+end
+
+function _assemble_registered_model(
+    registry, objects, mounted_instances;
     applications=(),
-    instances=(),
     environment=nothing,
     source_adapter=nothing,
     type_promotion=nothing,
@@ -608,7 +664,6 @@ function _assemble_composite_model(
     _status_values_materialized::Bool=false,
     _status_conversion_records=nothing,
 )
-    objects, mounted_instances = _collect_model_items(items, instances)
     instance_ids = _prepare_object_instances!(objects, mounted_instances)
     mounted_applications = _mount_object_instance_applications(mounted_instances, instance_ids)
     normalized_applications = collect(Any, _as_tuple(applications))
@@ -627,7 +682,7 @@ function _assemble_composite_model(
                          Dict{Any,Any}() :
                          copy(_status_conversion_records)
     model = CompositeModel(
-        ObjectRegistry(),
+        registry,
         normalized_applications,
         environment,
         mounted_instances,
@@ -672,7 +727,7 @@ function _registry_with_prepared_status_manifest(model, manifest)
             "Construct a new CompositeModel for this configuration."))
     replacement = ObjectFamilyStore(ClosedObjectFamilyCatalog(catalog.families, manifest),
         store.locations, store.status_owners, store.changed_status_ids, store.change_sink)
-    registry = ObjectRegistry(replacement, previous.by_scale, previous.by_kind,
+    registry = ObjectRegistry(previous.lifetime, replacement, previous.by_scale, previous.by_kind,
         previous.by_species, previous.ancestor_ids_by_object)
     typeof(registry) === typeof(previous) || throw(ArgumentError(
         "This authoring refresh needs a new registry schema. Construct a new CompositeModel."))
@@ -722,7 +777,7 @@ end
 
 function _model_with_object_store(model, store, adapter, preparation)
     previous = model.registry
-    registry = ObjectRegistry(store, previous.by_scale, previous.by_kind,
+    registry = ObjectRegistry(previous.lifetime, store, previous.by_scale, previous.by_kind,
         previous.by_species, previous.ancestor_ids_by_object)
     fields = map(fieldnames(typeof(model))) do name
         name === :registry && return registry
@@ -1566,12 +1621,25 @@ function _register_object_status!(model::CompositeModel, object::Object,
         return Base.@inline _register_converted_status!(model, object, id, parent_id, source_identity, source_status, new_child)
     end
     conversion_records = Dict{Any,Any}()
-    converted = _convert_registered_status(model, id, source_status; conversion_records)
+    converted = _convert_incoming_status(model, object, id, source_status, conversion_records)
     converted isa Union{Nothing,Status} || throw(ArgumentError(
         "Converted object status must be a Status or nothing."))
     registered = Base.@inline _register_converted_status!(model, object, id, parent_id, source_identity, converted, new_child)
     merge!(model.status_conversion_records, conversion_records)
     return registered
+end
+
+# A user conversion can reenter a constructor. Reserve the object only during
+# that hook. Keep exception handling out of the inlined parent-ID checks so
+# JuliaC sees the concrete identity domain of each prepared registry.
+function _convert_incoming_status(model, object, id, source_status, conversion_records)
+    previous = object._owner
+    object._owner = model.registry.lifetime.owner
+    try
+        return _convert_registered_status(model, id, source_status; conversion_records)
+    finally
+        object._owner = previous
+    end
 end
 
 @inline function _register_converted_status!(model, object, id, parent_id,
@@ -1612,7 +1680,8 @@ end
 """
     register_object!(model, object; parent=object.parent)
 
-Register a fully initialized [`Object`](@ref) in `model`. Structural bindings
+Register a fully initialized [`Object`](@ref) in `model`. Use a fresh object
+or remove it from its previous model before registering it. Structural bindings
 are marked dirty and become visible to execution after the next lifecycle
 refresh boundary. Prefer [`add_organ!`](@ref) for MTG-backed growth.
 """
@@ -1621,11 +1690,9 @@ refresh boundary. Prefer [`add_organ!`](@ref) for MTG-backed growth.
         _validate_authored_scenario(_scenario_preparation(model))
         throw(ArgumentError("The model has no executable prepared canonical registry."))
     end
-    _register_object_without_lifecycle!(
-        model,
-        object;
-        parent=parent,
-    )
+    _require_unregistered_object(object)
+    _register_object_without_lifecycle!(model, object; parent)
+    object._owner = model.registry.lifetime.owner
     _record_added_objects!(model, (object,))
     return object
 end
@@ -1785,6 +1852,7 @@ function remove_object!(model::CompositeModel, id; recursive::Bool=true)
         _deindex_object!(model.registry, removed)
         _delete_status_source_identity!(model, object_id)
         delete!(model.registry.objects, object_id)
+        removed._owner = nothing
         delete!(model.registry.ancestor_ids_by_object, object_id)
         delete!(model.input_default_status_variables, object_id)
     end

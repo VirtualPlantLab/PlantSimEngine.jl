@@ -3,6 +3,7 @@ module CanonicalObjectFamilyChecks
 using Test
 using PlantSimEngine
 using MultiScaleTreeGraph
+using Serialization
 
 const PSE = PlantSimEngine
 
@@ -54,6 +55,100 @@ const PSE = PlantSimEngine
     @test family.rows[location.row].status === canonical
 end
 
+@testset "an Object belongs to one CompositeModel until removal" begin
+    leaf = Object(:leaf; status=Status(x=1.0))
+    model = CompositeModel(leaf)
+    canonical = model_status(model, :leaf)
+
+    # Even matching schemas would share topology; a wider schema also replaced the header.
+    @test_throws ArgumentError CompositeModel(leaf)
+    soil = Object(:soil; status=Status(y=2.0))
+    @test_throws ArgumentError CompositeModel(leaf, soil)
+    @test model_object(model, :leaf) === leaf
+    @test model_status(model, :leaf) === leaf.status === canonical
+    @test object_id(model, canonical) == ObjectId(:leaf)
+    @test canonical.x == 1.0
+
+    # Reject before the template can assign instance labels to a foreign object.
+    template = CompositeModelTemplate(; kind=:plant)
+    @test_throws ArgumentError CompositeModel(template; root=leaf)
+    @test isnothing(leaf.kind)
+
+    # A failed batch has not claimed the other input. A failed runtime insertion
+    # must leave both owners and the parent/child relation untouched.
+    other = CompositeModel(soil, Object(:seed; status=Status(x=0.0)))
+    @test_throws ArgumentError register_object!(other, leaf; parent=:soil)
+    @test isnothing(leaf.parent)
+    @test isempty(soil.children)
+    @test model_status(model, :leaf) === canonical
+    @test object_id(model, canonical) == leaf.id
+
+    independent = CompositeModel(deepcopy(leaf))
+    model_status(independent, :leaf).x = 5.0
+    @test canonical.x == 1.0
+    copied_leaf, copied = deepcopy((leaf, model))
+    @test_throws ArgumentError CompositeModel(copied_leaf)
+    @test model_object(copied, :leaf) === copied_leaf
+
+    @test remove_object!(model, :leaf) === leaf
+    @test register_object!(other, leaf; parent=:soil) === leaf
+    @test model_status(other, :leaf).x == 1.0
+    @test_throws ArgumentError CompositeModel(leaf)
+    bud = register_object!(other, Object(:bud; parent=:leaf))
+    @test_throws ArgumentError CompositeModel(bud)
+    remove_object!(other, :leaf)
+    rebuilt = CompositeModel(Object(:soil), leaf, bud)
+    @test model_object(rebuilt, :bud) === bud
+    @test model_status(rebuilt, :leaf).x == 1.0
+end
+
+function roundtrip_object(value)
+    io = IOBuffer()
+    serialize(io, value)
+    return deserialize(seekstart(io))
+end
+
+@noinline function abandoned_object()
+    object = Object(:leaf)
+    model = CompositeModel(object)
+    return model_object(model, :leaf)
+end
+
+@testset "object registration follows the lifetime of the registry" begin
+    object = abandoned_object()
+    GC.gc(true)
+    model = CompositeModel(object)
+    for copy_value in (deepcopy, roundtrip_object)
+        detached = copy_value(object)
+        @test model_object(CompositeModel(detached), :leaf) === detached
+        for pair in ((object, model), (model, object))
+            copied = copy_value(pair)
+            leaf, owner = first(pair) === object ? copied : reverse(copied)
+            GC.gc(true)
+            @test model_object(owner, :leaf) === leaf
+            @test_throws ArgumentError CompositeModel(leaf)
+            @test remove_object!(owner, :leaf) === leaf
+        end
+    end
+    narrower = PSE._with_object_id_domain(model)
+    GC.gc(true)
+    @test_throws ArgumentError CompositeModel(object)
+    @test model_object(narrower, :leaf) === object
+end
+
+@testset "conversion hooks cannot claim objects and failed registration frees them" begin
+    leaf = Object(:leaf; status=Status(x=1.0))
+    function convert_value(_, x)
+        @test_throws ArgumentError CompositeModel(leaf)
+        error("conversion failed")
+    end
+    @test_throws "conversion failed" CompositeModel(leaf; status_transform=convert_value)
+    model = CompositeModel(; status_transform=convert_value)
+    @test_throws "conversion failed" register_object!(model, leaf)
+    @test isempty(model_objects(model))
+    @test model_object(CompositeModel(leaf), :leaf) === leaf
+end
+
 @testset "object lists retain textual order across identity types" begin
     raw_ids = Any[10, 2, :root, Symbol("2"), (:tree, :leaf, 2), (:tree, :leaf, 10),
         (:tree, Symbol("a b"), 1), (:tree, (:leaf, 1)), (:tree,), ()]
@@ -103,6 +198,20 @@ end
 PSE.inputs_(::FamilyReplacement) = (;)
 PSE.outputs_(model::FamilyReplacement) = model.defaults
 PSE.run!(::FamilyReplacement, status, environment, constants, context) = nothing
+
+@testset "prepared growth owns its private objects" begin
+    plant = Object(:plant; status=Status(value=1f0))
+    model = CompositeModel(plant; applications=(ModelSpec(
+        FamilyReplacement((value=1f0,)); name=:replacement, on=One(id=:plant)),))
+    simulation = PSE.Compilation.prepare(model; growth=true)
+    owned = model_object(runtime_model(simulation), :plant)
+    @test owned !== plant
+    GC.gc(true)
+    @test_throws ArgumentError CompositeModel(owned)
+    @test_throws ArgumentError CompositeModel(plant)
+    @test model_object(model, :plant) === plant
+    @test model_object(runtime_model(simulation), :plant) === owned
+end
 
 @testset "application status diagnostics identify unselected objects" begin
     root = Object(:root; status=Status(value=1f0))

@@ -24,6 +24,7 @@ time-based inputs can instead read saved results.
   represents one entity, such as a plant or organ, with a unique ID that stays
   the same and its own status. The optional `name` is display text and does
   not need to be unique. The graph viewer shows the ID when no name is given.
+  Each mutable `Object` belongs to one `CompositeModel` at a time.
 - Use `One(id=:leaf_1)` to select a particular object, or
   `object_ids(model; id=:leaf_1)` to query its ID. Labels such as `scale=:Leaf`
   select groups. IDs can also be numbers, including IDs imported from an MTG.
@@ -43,6 +44,27 @@ time-based inputs can instead read saved results.
   model application. When `name` is omitted, the process name identifies the
   application. Separate applications of the same process need explicit,
   distinct names.
+
+### Independent scenarios
+
+When comparing treatments, create a fresh plant and status for each model.
+Both plants can have the same ID.
+
+```julia
+using PlantSimEngine
+
+plant() = Object(:p; status=Status(height=1.0))
+control = CompositeModel(plant())
+treatment = CompositeModel(plant())
+model_status(treatment, :p).height = 1.5
+@assert model_status(control, :p).height == 1.0
+```
+
+Reusing the same `Object` would share its topology and mutable state.
+PlantSimEngine rejects that registration. Use `deepcopy(object)` for a
+detached copy of the current state, or `remove_object!` before moving an
+object to another model. A shared `CompositeModelTemplate` lets you reuse
+the process definitions. Explicitly shared status references still share values.
 
 ### Coupling
 

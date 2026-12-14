@@ -950,10 +950,14 @@ end
     )
     @test isempty(model_calls(PlantSimEngine._model_edit_spec(without_call, model_graph_global(:consumer))))
 
-    with_objects = apply_model_graph_edit(
-        without_call,
-        AddModelObject(Object(:child; name=:child, scale=:Leaf, parent=:consumer_object)),
-    )
+    child = Object(:child; name=:child, scale=:Leaf, parent=:consumer_object)
+    add_child = AddModelObject(child)
+    with_objects = apply_model_graph_edit(without_call, add_child)
+    replayed = apply_model_graph_edit(without_call, add_child)
+    @test model_object(with_objects, :child) !== model_object(replayed, :child)
+    @test model_object(with_objects, :child) !== child
+    @test_throws ArgumentError apply_model_graph_edit(with_objects,
+        SetModelObjectStatus(:child, :extra, 2.0); preserve=(model_object(with_objects, :child),))
     with_objects = apply_model_graph_edit(
         with_objects,
         ReparentModelObject(:child, :source_object),
@@ -1272,15 +1276,12 @@ end
     @test only(model_graph_view(mounted).applications)["targetIds"] == ["leaf"]
     @test isempty(base.instances)
 
-    atomic = apply_model_graph_edit(
-        CompositeModel(),
-        AddModelInstance(
-            :new_plant,
-            template,
-            :new_plant;
-            root_object=Object(:new_plant; name=:new_plant, scale=:Plant, kind=:plant),
-        ),
-    )
+    new_root = Object(:new_plant; name=:new_plant, scale=:Plant, kind=:plant)
+    add_plant = AddModelInstance(:new_plant, template, :new_plant; root_object=new_root)
+    atomic = apply_model_graph_edit(CompositeModel(), add_plant)
+    replayed = apply_model_graph_edit(CompositeModel(), add_plant)
+    @test model_object(atomic, :new_plant) !== model_object(replayed, :new_plant)
+    @test model_object(CompositeModel(new_root), :new_plant) === new_root
     @test only(atomic.instances).name == :new_plant
     @test ObjectId(:new_plant) in object_ids(atomic)
 

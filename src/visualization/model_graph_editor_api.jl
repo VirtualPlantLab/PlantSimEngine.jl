@@ -296,6 +296,7 @@ server-side template and environment catalogs.
 function _model_graph_deepcopy(model::CompositeModel, preserve=())
     stack = IdDict{Any,Any}()
     for value in preserve
+        value isa Object && throw(ArgumentError("Graph edits must copy mutable model objects."))
         stack[value] = value
     end
     return Base.deepcopy_internal(model, stack)
@@ -869,7 +870,7 @@ function _apply_model_graph_edit!(model::CompositeModel, edit::BreakModelCycle)
 end
 
 function _apply_model_graph_edit!(model::CompositeModel, edit::AddModelObject)
-    register_object!(model, edit.object)
+    register_object!(model, deepcopy(edit.object))
     return model
 end
 
@@ -928,7 +929,12 @@ function _set_model_object_statuses!(model, object_ids, variable, value)
     # Assemble the real edited initial data before preparing its canonical S.
     # Specs are already mounted; retain the same instance facades and adapter
     # maps below instead of mounting templates or converting status values twice.
-    assembled = _assemble_composite_model(model_objects(model)...;
+    objects = model_objects(model)
+    for object in objects
+        # Transfer this transaction's private objects to its replacement registry.
+        object._owner = nothing
+    end
+    assembled = _assemble_composite_model(objects...;
         applications=model.applications, environment=model.environment,
         source_adapter=model.source_adapter, _status_conversion=model.status_conversion,
         _status_values_materialized=true,
@@ -1156,7 +1162,7 @@ function _apply_model_graph_edit!(model::CompositeModel, edit::AddModelInstance)
         haskey(model.registry.objects, edit.root_id) && error(
             "CompositeModel already has object `$(edit.root_id.value)`.",
         )
-        register_object!(model, edit.root_object)
+        register_object!(model, deepcopy(edit.root_object))
     end
     haskey(model.registry.objects, edit.root_id) || error(
         "Object instance `$(edit.name)` refers to missing root `$(edit.root_id.value)`.",
