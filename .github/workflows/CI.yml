@@ -158,10 +158,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: JuliaC safe - Julia 1.13 - Linux
+          - name: JuliaC safe - Julia 1.13.4 - Linux
             test: native_compilation.jl
             minutes: 15
-          - name: JuliaC safe growth - Julia 1.13 - Linux
+          - name: JuliaC safe growth - Julia 1.13.4 - Linux
             test: native_growth.jl
             minutes: 60
     permissions:
@@ -175,11 +175,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
         with:
-          version: "1.13"
+          # Julia 1.13.5 with JuliaC 0.3.12 fails safe trimming on import REPL
+          # alone (REPL.History.__init__). Retest both examples before upgrading.
+          version: "1.13.4"
       - name: Cache JuliaC dependencies
         uses: julia-actions/cache@v3
         with:
-          cache-name: juliac-safe-1.13
+          cache-name: juliac-safe-1.13.4
       - name: Prepare JuliaC build environment
         shell: julia --color=yes {0}
         run: |

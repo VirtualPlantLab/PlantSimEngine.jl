@@ -43,9 +43,13 @@ to inspect it, and `continue!` or `step!` to advance it.
 
 ## Build the example executable
 
-The manually triggered JuliaC safe job builds this example on Linux with
-Julia 1.13 and JuliaC 0.3.12. You also need a C compiler. From the root of a
-PlantSimEngine checkout, instantiate the app project once.
+Use Julia 1.13.4 and JuliaC 0.3.12 to reproduce the Linux build. You also
+need a C compiler. Julia 1.13.5 with this version of JuliaC can report an
+unresolved call to `foldl` in `REPL.History.__init__` even for an application
+that only imports `REPL`. This version choice applies to the executable
+build. You can still run PlantSimEngine interactively on Julia 1.13.5.
+
+From the root of a PlantSimEngine checkout, instantiate the app project once.
 
 ```sh
 julia --project=examples/compiled_scenario -e 'using Pkg; Pkg.instantiate()'
@@ -170,7 +174,7 @@ An architecture model can keep branch geometry and botanical annotations in
 the MTG. When another model needs a changing quantity, publish it through an
 output on the plant or organ where the consumer reads it.
 
-Instantiate `examples/compiled_leaf_growth` with Julia 1.13 and
+Instantiate `examples/compiled_leaf_growth` with Julia 1.13.4 and
 MultiScaleTreeGraph 0.16.1 or later in the 0.16 series. In Julia with that
 project active, obtain the reader's history from an ordinary simulation.
 
