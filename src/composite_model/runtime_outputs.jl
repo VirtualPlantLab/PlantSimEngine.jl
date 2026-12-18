@@ -6880,6 +6880,23 @@ end
     return nothing
 end
 
+@inline function _run_cached_call_kernel!(target::CompiledExecutionTarget, environment_value, context, frame)
+    cache = target.call_context_cache
+    # The common context is concrete in this cache owner. Keep its sampled
+    # row unboxed at the kernel call; stale/trial contexts retain the general
+    # path when their descendant tuple or environment type differs.
+    DefaultContext = typeof(cache.default)
+    if context isa DefaultContext
+        _run_owned_call_kernel!(
+            target, environment_value, context::DefaultContext, frame,
+        )
+    else
+        _run_owned_call_kernel!(
+            target, environment_value, context, frame,
+        )
+    end
+end
+
 @inline function _run_call!(
     target::CallTarget,
     publish::Bool,
@@ -6914,19 +6931,7 @@ end
             target.output_targets, target.execution_target.call_bindings, target.temporal_streams, target.output_retention,
             target.time, target.constants, publication_allowed, environment,
         )
-        # The common context is concrete in this cache owner. Keep its sampled
-        # row unboxed at the kernel call; stale/trial contexts retain the general
-        # path when their descendant tuple or environment type differs.
-        DefaultContext = typeof(cache.default)
-        if context isa DefaultContext
-            _run_owned_call_kernel!(
-                target.execution_target, environment_value, context::DefaultContext, frame,
-            )
-        else
-            _run_owned_call_kernel!(
-                target.execution_target, environment_value, context, frame,
-            )
-        end
+        _run_cached_call_kernel!(target.execution_target, environment_value, context, frame)
     finally
         acquired && (cache.in_use = false)
     end
@@ -7053,7 +7058,7 @@ end
                 targets.constants, publication_allowed, environment,
             )
         end
-        _run_owned_call_kernel!(target, environment_value, context, frame)
+        _run_cached_call_kernel!(target, environment_value, context, frame)
     finally
         acquired && (cache.in_use = false)
     end
@@ -7699,12 +7704,18 @@ function _mark_schedule_prefix_completed!(
     return completed_applications
 end
 
+# Empty slots have no scheduled targets. Dispatch with the existing owners
+# so open groups need neither a per-step closure nor a boxed timestep.
+@inline _run_model_execution_group!(::Nothing, ::Simulation, performance) = false
+
+# The scheduler has already recorded the current step, even after a refresh.
+# Read it inside the group so dynamic dispatch only carries existing objects.
 @inline function _run_model_execution_group!(
     group::CompiledApplicationExecutionGroup,
     simulation::Simulation,
-    step::Integer,
     ::Nothing,
 )
+    step = simulation.execution_plan.schedule.last_step
     for batch in group.batches
         _run_model_execution_batch!(
             batch,
@@ -7716,19 +7727,19 @@ end
             simulation.output_retention,
         )
     end
-    return nothing
+    return true
 end
 
 @inline function _run_model_execution_group!(
     group::CompiledApplicationExecutionGroup,
     simulation::Simulation,
-    step::Integer,
     performance::RuntimePerformanceCounters,
 )
     _runtime_performance_count!(
         performance,
         :application_groups_considered,
     )
+    step = simulation.execution_plan.schedule.last_step
     for batch in group.batches
         _run_model_execution_batch!(
             batch,
@@ -7754,7 +7765,7 @@ end
         performance,
         :application_groups_visited,
     )
-    return nothing
+    return true
 end
 
 function _run_model_execution_step!(simulation::Simulation, step::Integer)
@@ -7785,8 +7796,9 @@ function _run_model_execution_step!(simulation::Simulation, step::Integer)
     completed_schedule_entry = 0
     for entry_index in due_entry_indices
         schedule_entry = schedule_plan.entries[entry_index]
-        _run_execution_slot!(simulation.execution_plan.groups_by_application_slot,
-            schedule_entry.application_slot, simulation, step) || continue
+        _with_metadata_entry(_run_model_execution_group!,
+            simulation.execution_plan.groups_by_application_slot, schedule_entry.application_slot,
+            simulation, simulation.performance) || continue
 
         if simulation.execution_plan.topology isa FixedExecution
             _refresh_timeline!(simulation, simulation.execution_plan.topology)

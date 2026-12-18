@@ -134,4 +134,34 @@ end
     @test simulation.execution_plan.schedule.last_step == current_step(simulation) == 8
 end
 
+struct LateBirth <: AbstractSchedule_Force_MidstepModel end
+PSE.inputs_(::LateBirth) = NamedTuple()
+PSE.outputs_(::LateBirth) = (age=0,)
+function PSE.run!(::LateBirth, status, environment, constants, context)
+    status.age += 1
+    if status.age == 520
+        register_object!(runtime_model(context), Object(:leaf; scale=:Leaf, parent=:plant))
+    end
+    return nothing
+end
+
+@testset "a long unchanged timeline can still gain a target within a step" begin
+    for performance in (false, true)
+        trace = Int[]
+        model = CompositeModel(Object(:plant; scale=:Plant); applications=(
+            ModelSpec(LateBirth(); name=:birth, on=One(id=:plant)),
+            ModelSpec(Tick(trace); name=:tick, on=Many(scale=:Leaf)),
+        ))
+        simulation = run!(model; steps=518, outputs=:all, performance)
+        @test isempty(trace)
+        continue!(simulation; steps=4)
+        @test trace == [520, 521, 522]
+        remove_object!(model, :leaf)
+        step!(simulation)
+        @test model_status(simulation, :plant).age == 523
+        @test collect(outputs(simulation)[(:tick, ObjectId(:leaf), :ticks)]) ==
+              [(520.0, 1), (521.0, 2), (522.0, 3)]
+    end
+end
+
 end

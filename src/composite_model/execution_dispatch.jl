@@ -1,13 +1,3 @@
-# Both container representations enter the same group/batch executor. Scalar
-# metadata dispatch keeps a closed tuple's group concrete inside the callback.
-@inline function _run_execution_slot!(groups::G, slot::Int, simulation::Simulation, step::Integer) where {G<:Union{AbstractVector,Tuple}}
-    return _with_metadata_entry(groups, slot) do group
-        isnothing(group) && return false
-        _run_model_execution_group!(group, simulation, step, simulation.performance)
-        return true
-    end
-end
-
 function _refresh_timeline!(simulation::Simulation, ::DynamicExecution)
     lifecycle = _pending_output_request_lifecycle_delta(simulation.model)
     _refresh_simulation_runtime!(simulation)
