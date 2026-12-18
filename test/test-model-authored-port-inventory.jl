@@ -603,38 +603,36 @@ const native_metadata_queries = Ref(0)
 const native_metadata_forbidden = Ref(false)
 PSE.inputs_(::NativeMetadataProbe) = NamedTuple()
 PSE.outputs_(::NativeMetadataProbe) = (seen=0f0,)
+PSE.environment_inputs_(::NativeMetadataProbe) = (T=0f0,)
 function PSE.environment_outputs_(::NativeMetadataProbe{HAS_OUTPUT}) where {HAS_OUTPUT}
     native_metadata_queries[] += 1
     native_metadata_forbidden[] && error("native metadata was replayed")
     return HAS_OUTPUT ? (T=0f0,) : NamedTuple()
 end
-PSE.run!(::NativeMetadataProbe, status, environment, constants, context) = (status.seen += 1f0; nothing)
-@testset "public compilation admission consumes the same authored environment names" begin
+function PSE.run!(::NativeMetadataProbe{HAS_OUTPUT}, status, environment, constants, context) where {HAS_OUTPUT}
+    status.seen = environment.T + 1f0
+    HAS_OUTPUT && commit_environment!(context, (T=status.seen,))
+    return nothing
+end
+@testset "fixed preparation uses authored environment names and owns its commits" begin
     for has_output in (false, true)
         native_metadata_queries[] = 0
         native_metadata_forbidden[] = false
         process_model = has_output ? NativeMetadataProbe{true}() : NativeMetadataProbe{false}()
+        backend = CommitBackend(0f0, NamedTuple[])
         model = CompositeModel(Object(:leaf); applications=(
-            ModelSpec(process_model; name=:probe, on=One(id=:leaf)),),
-            environment=(duration=Hour(1),))
+            ModelSpec(process_model; name=:probe, on=One(id=:leaf),
+                environment=Environment(provider=:inventory_commit, sink=:inventory_commit)),),
+            environment=backend)
         @test native_metadata_queries[] == 1
         native_metadata_forbidden[] = true
-        if has_output
-            rejection = try
-                PSE.Compilation.prepare(model)
-                nothing
-            catch error
-                error
-            end
-            @test rejection isa ArgumentError
-            message = rejection isa Exception ? sprint(showerror, rejection) : "accepted"
-            @test occursin("application :probe", message)
-            @test occursin("environment outputs are unsupported", message)
-        else
-            program = PSE.Compilation.prepare(model)
-            continue!(program; steps=2)
-            @test final_state(program).seen === 2f0
-        end
+        program = PSE.Compilation.prepare(model)
+        continue!(program; steps=2)
+        @test final_state(program).seen === (has_output ? 2f0 : 1f0)
+        @test [row.value for row in runtime_model(program).environment.writes] ==
+              (has_output ? Float32[1, 2] : Float32[])
+        @test isempty(backend.writes)
+        @test backend.value === 0f0
         @test native_metadata_queries[] == 1
         @test isnothing(model_status(model, :leaf))
     end
