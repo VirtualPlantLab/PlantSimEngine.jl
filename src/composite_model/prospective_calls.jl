@@ -35,7 +35,7 @@ function _prospective_target_call_types(simulation, application, ::Type{I}, sche
         push!(bindings, B)
         push!(calls, CallTargets{typeof(simulation.compiled),typeof(simulation.environment_bindings),B,
             typeof(simulation.temporal_streams),typeof(simulation.output_retention),
-            typeof(simulation.constants),batches,typeof(schema)})
+            typeof(simulation.constants),batches,typeof(schema),Any})
     end
     return Tuple{bindings...}, Tuple{calls...}
 end

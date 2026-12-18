@@ -671,7 +671,7 @@ types widen as needed. Empty collections have element type `CallTarget`. Use
 target types. Each view captures its caller metadata and shares the live status
 references; collecting does not copy numerical state.
 """
-mutable struct CallTargets{CS,EB,B,TS,OR,C,BT,S} <: AbstractVector{CallTarget}
+mutable struct CallTargets{CS,EB,B,TS,OR,C,BT,S,E} <: AbstractVector{CallTarget}
     compiled::CS
     environment_bindings::EB
     binding::B
@@ -680,10 +680,9 @@ mutable struct CallTargets{CS,EB,B,TS,OR,C,BT,S} <: AbstractVector{CallTarget}
     time::Float64
     constants::C
     publication_allowed::Bool
-    # This is synchronization metadata for explicitly materialized CallTarget
-    # views, not part of the typed execution path. A transient backend override
-    # may legitimately change its concrete type between invocations.
-    environment::Any
+    # Dynamic membership allows an override to change type. In a fixed scene
+    # a trial gets its own view with the override type of that invocation.
+    environment::E
     execution_batches::BT
     # Readiness of prepared storage only; ordinary Lazy batches retain their
     # existing cache state. A strict empty buffer may be cold, independently of
@@ -738,7 +737,7 @@ end
     targets = CallTargets{
         typeof(compiled), typeof(environment_bindings), typeof(binding),
         typeof(temporal_streams), typeof(output_retention), typeof(constants),
-        Storage, typeof(batch_schema)
+        Storage, typeof(batch_schema), temporal_streams isa FixedRuntimeStorage ? typeof(environment) : Any
     }(
         compiled, environment_bindings, binding, temporal_streams, output_retention,
         float(time), constants, publication_allowed, environment, execution_batches,
@@ -1654,7 +1653,7 @@ and `Many` returns a dictionary from object ids to snapshots.
 This accessor reports final state, independently of output retention. Use
 `collect_outputs` for retained history.
 """
-final_state(simulation::Simulation) = final_state(simulation, One())
+final_state(simulation::Simulation) = _single_final_state(simulation, simulation.execution_plan.topology)
 
 function final_state(simulation::Simulation, object_id)
     return _final_state_snapshot(simulation, object_id)
@@ -2998,6 +2997,8 @@ end
                 context.calls, compiled, environment_bindings, temporal_streams,
                 output_retention, time, constants, publication_allowed, environment,
             )
+        elseif context isa RunContext && temporal_streams isa FixedRuntimeStorage
+            throw(ArgumentError("Fixed call bindings changed during execution."))
         else
             _runtime_call_targets(
                 compiled, environment_bindings, call_bindings, temporal_streams,
@@ -5373,7 +5374,22 @@ end
         (targets.environment::fieldtype(V, :environment)) : targets.environment
     context = target.context
     calls = if context isa RunContext
-        if target.call_context_cache.in_use
+        if targets.temporal_streams isa FixedRuntimeStorage &&
+           typeof(environment) !== typeof(context.environment) && !isempty(context.calls)
+            # Borrow the same typed descendants that execution will use. A
+            # leased context still needs its own views for a reentrant call.
+            cache = target.call_context_cache
+            trial = _prepare_cached_call_context!(
+                cache, !cache.in_use, targets.compiled, targets.environment_bindings,
+                application, target.object_id, target.bound_inputs, target.output_targets,
+                target.call_bindings, targets.temporal_streams, targets.output_retention,
+                targets.time, targets.constants, targets.publication_allowed, environment,
+            )
+            _prepare_runtime_call_targets!(trial.calls, targets.compiled, targets.environment_bindings,
+                targets.temporal_streams, targets.output_retention, targets.time, targets.constants,
+                targets.publication_allowed, environment)
+            trial.calls
+        elseif target.call_context_cache.in_use
             if _call_context_clone_is_current(
                 context, targets.compiled, targets.environment_bindings,
                 application, target.object_id, target.bound_inputs, target.output_targets,
@@ -5385,6 +5401,8 @@ end
                     targets.temporal_streams, targets.output_retention, targets.time,
                     targets.constants, targets.publication_allowed, environment,
                 )
+            elseif targets.temporal_streams isa FixedRuntimeStorage
+                throw(ArgumentError("Fixed call bindings changed during execution."))
             else
                 _runtime_call_targets(
                     targets.compiled, targets.environment_bindings, target.call_bindings,
@@ -5680,6 +5698,9 @@ end
     # environment types may change, including during a leased lifecycle refresh.
     View = _SingleCallTargetView{T,CS,EB,A,TS,OR,C,fieldtype(T, :object_id)}
     context = target.context
+    if targets.temporal_streams isa FixedRuntimeStorage
+        return _materialize_call(targets, application, target)
+    end
     if context isa RunContext && !target.call_context_cache.in_use
         _prepare_runtime_call_targets!(
             context.calls,
@@ -6666,6 +6687,15 @@ function _validate_environment_commit(context::RunContext, state)
     return nothing
 end
 
+@inline function _environment_binding_for(f::F, context::RunContext) where {F}
+    owner = context.environment_bindings
+    if context.temporal_streams isa FixedRuntimeStorage
+        return _with_indexed_environment_binding(f, owner.environment_schema,
+            owner.by_target, (context.application.id, context.object_id))
+    end
+    return _environment_binding_for(f, owner, context.application.id, context.object_id)
+end
+
 """
     commit_environment!(context::RunContext, state)
 
@@ -6679,9 +6709,7 @@ hard call. Trial environment states should instead be passed to
 """
 function commit_environment!(context::RunContext, state)
     context.publication_allowed || return nothing
-    return _environment_binding_for(
-        context.environment_bindings, context.application.id, context.object_id,
-    ) do binding
+    return _environment_binding_for(context) do binding
         if isnothing(binding) || isnothing(binding.backend)
             error(
                 "Cannot commit environment state for `$(context.application.id)` on object ",
@@ -6764,6 +6792,19 @@ end
     return RunContext{CS,A,CT,BI,OT,TS,OR,C,E,I,EB} where {CT<:Tuple}
 end
 
+# Fixed membership keeps every child batch and owner. Only the trial
+# environment changes type when a controller supplies an override.
+_trial_targets_type(::Type{<:CallTargets{CS,EB,B,TS,OR,C,BT,S}}, ::Type{E}) where {CS,EB,B,TS,OR,C,BT,S,E} =
+    CallTargets{CS,EB,B,TS,OR,C,BT,S,E}
+
+@generated function _fixed_trial_context_type(context::RunContext{CS,A,CT,BI,OT,TS,OR,C,D,I,EB},
+    environment::E,
+) where {CS,A,CT,BI,OT,TS,OR,C,D,I,EB,E}
+    calls = map(child -> _trial_targets_type(child, E), fieldtypes(CT))
+    Context = RunContext{CS,A,Tuple{calls...},BI,OT,TS,OR,C,E,I,EB}
+    return :($Context)
+end
+
 @inline function _prepare_cached_call_context!(
     cache::CallContextCache, reuse::Bool, compiled, environment_bindings,
     application, object_id, bound_inputs, output_targets, call_bindings::Tuple, temporal_streams,
@@ -6776,9 +6817,13 @@ end
             output_retention, constants, environment)
             return _synchronize_current_call_context!(context, time, publication_allowed, environment)
         end
-        Context = _cached_call_context_type(compiled, environment_bindings, application,
-            object_id, bound_inputs, output_targets, call_bindings, temporal_streams, output_retention,
-            constants, environment)
+        Context = if temporal_streams isa FixedRuntimeStorage
+            _fixed_trial_context_type(context, environment)
+        else
+            _cached_call_context_type(compiled, environment_bindings, application,
+                object_id, bound_inputs, output_targets, call_bindings, temporal_streams, output_retention,
+                constants, environment)
+        end
         transient = cache.transient
         if transient isa Context && _call_context_is_current(transient, compiled, environment_bindings,
             application, object_id, bound_inputs, output_targets, call_bindings, temporal_streams,
@@ -6792,6 +6837,9 @@ end
         bound_inputs, output_targets, call_bindings, temporal_streams, output_retention,
         time, constants, publication_allowed, environment; fresh=true,
     )
+    if temporal_streams isa FixedRuntimeStorage
+        fresh = fresh::_fixed_trial_context_type(cache.default, environment)
+    end
     reuse && (cache.transient = fresh)
     return fresh
 end
@@ -8264,6 +8312,7 @@ function _prepare_simulation!(
     input_binding_storage=nothing,
     status_view_schema=nothing,
     output_stream_type::Type{H}=Any,
+    topology::ExecutionTopology=DynamicExecution(),
 ) where {H}
     performance_counters = performance ? RuntimePerformanceCounters() : nothing
     initial_composite_started_at =
@@ -8336,7 +8385,15 @@ function _prepare_simulation!(
     )
     started_at = _runtime_performance_start(performance_counters)
     cached_environment = getfield(model, :environment_binding_cache)::Union{Nothing,CompiledEnvironmentBindings}
+    if topology isa FixedExecution
+        environment_schema = _collecting_environment_binding_schema()
+    end
     env_bindings = _refresh_environment_bindings!(model, compiled, cached_environment; environment_schema)
+    if topology isa FixedExecution
+        env_bindings = _retype_environment_binding_owner(compiled, env_bindings,
+            _freeze_environment_binding_schema(environment_schema))
+        model.environment_binding_cache = env_bindings
+    end
     _runtime_performance_finish!(
         performance_counters,
         :initial_environment_compile,
@@ -8368,6 +8425,9 @@ function _prepare_simulation!(
         output_retention,
         steps,
     )
+    if topology isa FixedExecution
+        temporal_streams = _fixed_runtime_storage(temporal_streams, topology)
+    end
     started_at = _runtime_performance_start(performance_counters)
     execution_plan = compile_model_execution_plan(
         compiled,
@@ -8376,6 +8436,9 @@ function _prepare_simulation!(
         output_retention,
         constants,
     )
+    if topology isa FixedExecution
+        execution_plan = _fixed_execution_plan(execution_plan, _fixed_topology(model))
+    end
     _runtime_performance_finish!(
         performance_counters,
         :initial_execution_plan_compile,

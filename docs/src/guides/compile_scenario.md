@@ -105,26 +105,49 @@ entry point. Use the entry point to parse arguments, advance the program,
 and write the result. JuliaC loads the module during the build, so put the
 fixed scenario in `make_model()` and handle runtime data in the entry point.
 
-With its default arguments, `Compilation.prepare` admits one ordinary object with at least one scheduled
-application, and same-object scalar inputs and outputs. All scheduled
-applications run at every base step. Status values must be
-numeric bits values such as `Float32`, `Float64` or `Int`, and model and
-constant types must be immutable bits types. Use fields with concrete types
-and write kernels that can run without inspecting a live scenario registry.
+### Prepare a fixed scene
 
-The scenario and its applications can each provide a fixed environment
-row with immutable bits values. For example, use
-`Environment(backend=(air=20.0,), sources=(T=:air,))` to provide `T` from
-a local row. Preparation resolves the source and field names with the
-same rules as `run!`. The model parameters, constants, initial status and
-environment rows are captured at build time. The example accepts the
-number of steps at runtime.
+Use the default `growth=false` when all objects and their bindings are known
+at preparation. A fixed scene can contain several plants, organs imported
+from an MTG and a shared environment. Weather, model state and fluxes can
+change every step. Applications can use different schedules, call other
+models and exchange values through `Many` inputs or distributed outputs.
 
-For a scenario with several organs, an MTG, model calls or output histories,
-start from the growing-plant example below. Its prepared simulation also
-works for runs in which every organ is present from the start. The section
-on [types available during growth](@ref "Types available during growth")
-explains which bindings and outputs can be prepared from the declarations.
+For example, run the two models above on two plants. Each plant has its
+own accumulator. The same scheduler and kernels drive both simulations.
+
+```@example compile_scenario
+function pair()
+    plants = Many(scale=:Plant)
+    CompositeModel(Object(:east; scale=:Plant), Object(:west; scale=:Plant);
+        applications=(
+            ModelSpec(PSECompiledScenario.FixedRate(); name=:rate, on=plants,
+                environment=Environment(backend=(rate=2.5,))),
+            ModelSpec(PSECompiledScenario.Accumulate(); name=:total, on=plants,
+                environment=Environment(backend=(factor=1.0,))),
+        ))
+end
+
+scene = Compilation.prepare(pair(); growth=false, outputs=:all)
+continue!(scene; steps=4)
+reference = run!(pair(); steps=4, outputs=:all)
+@assert final_state(scene, Many()) == final_state(reference, Many())
+@assert collect(outputs(scene)[(:total, ObjectId(:west), :total)]) ==
+        collect(outputs(reference)[(:total, ObjectId(:west), :total)])
+final_state(scene, :west).total
+```
+
+Preparation resolves the current targets, including manual calls to groups.
+Choose `outputs` as for `run!`. Its default, `:none`, skips optional histories.
+A fixed simulation rejects changes that require rebuilding its topology or
+bindings, such as adding an organ or moving an object to another provider.
+Choose `growth=true` before preparation if the scene needs such changes.
+
+An application captures the prepared state at build time. The executable
+above reads the step count at launch. Any other launch-time inputs need
+explicit handling in your entry point. Test the actual entry point with
+JuliaC in safe mode. A successful preparation in Julia alone cannot verify
+all calls made by your kernels and their dependencies.
 
 ### Prepare a growing plant
 

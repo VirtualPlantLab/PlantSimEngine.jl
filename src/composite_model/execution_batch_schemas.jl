@@ -330,7 +330,7 @@ Base.@nospecializeinfer function _call_execution_batches_for_schema(
     @nospecialize compiled environment_bindings binding
     if _compiled_call_mode(binding) === :initializer
         return ()
-    elseif binding.multiplicity === :many
+    elseif binding.multiplicity === :many && !(temporal_streams isa FixedRuntimeStorage)
         return LazyCallExecutionBatches()
     end
     return _compiled_call_execution_batches(compiled, environment_bindings,
@@ -751,7 +751,7 @@ function _execution_batch_type_with_call_schemas(::Type{B}, schemas::NamedTuple)
         actual_batches = _prepared_call_batch_storage_type(Binding, BT)
         return CallTargets{fieldtype(CT,:compiled),fieldtype(CT,:environment_bindings),Binding,
             fieldtype(CT,:temporal_streams),fieldtype(CT,:output_retention),
-            fieldtype(CT,:constants),actual_batches,typeof(schema)}
+            fieldtype(CT,:constants),actual_batches,typeof(schema),Any}
     end
     C = Tuple{prepared_calls...}
     parameters = collect(Context.parameters)

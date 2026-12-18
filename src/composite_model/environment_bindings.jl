@@ -504,9 +504,7 @@ function _with_environment_binding(f,
     return f(binding)
 end
 
-@generated function _with_environment_binding(f::F, schema::EnvironmentBindingSchema{P,EB},
-    binding::CompiledEnvironmentBinding,
-) where {F,P<:NamedTuple,EB<:NamedTuple}
+function _environment_binding_dispatch(EB)
     branches = Expr[]
     for Witness in fieldtypes(EB)
         Witness <: Val || error("Environment-binding metadata needs type witnesses only.")
@@ -518,6 +516,24 @@ end
     return quote
         $(branches...)
         throw(ArgumentError("The environment binding is outside its prepared family schema. Prepare complete present/call/future binding evidence."))
+    end
+end
+
+@generated function _with_environment_binding(f::F, schema::EnvironmentBindingSchema{P,EB},
+    binding::CompiledEnvironmentBinding,
+) where {F,P<:NamedTuple,EB<:NamedTuple}
+    return _environment_binding_dispatch(EB)
+end
+
+# Keep the dictionary read inside the finite dispatch. At this boundary a
+# trimmed caller knows the index type, but cannot dispatch on its abstract value.
+@generated function _with_indexed_environment_binding(f::F, schema::EnvironmentBindingSchema{P,EB},
+    index, key,
+) where {F,P<:NamedTuple,EB<:NamedTuple}
+    return quote
+        binding = get(index, key, nothing)
+        isnothing(binding) && return f(nothing)
+        $(_environment_binding_dispatch(EB))
     end
 end
 

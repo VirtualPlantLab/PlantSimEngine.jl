@@ -439,11 +439,14 @@ re-exported by PlantSimEngine.
 
 ## Native compilation
 
-`Compilation.prepare(model; constants=Constants())` prepares the supported
-one-object subset of `CompositeModel`. Use `continue!`, `step!`,
-`current_step`, and `final_state` with the returned program.
-`Compilation.prepare(model; growth=true, outputs=:none)` prepares a private
-`Simulation` for supported growing scenarios at step zero. It uses each
+`Compilation.prepare(model; constants=Constants(), growth=false, outputs=:none)`
+returns a private `Simulation` at step zero from a fresh `CompositeModel`.
+The default fixes the objects and their bindings at preparation. A scene can
+include multiple objects, time-varying weather and calls between models.
+Use `step!`, `continue!`, `current_step`, `final_state` and `outputs` as for
+an ordinary simulation.
+
+Use `growth=true` for topology changes. Preparation then uses each
 application's declarations to prepare its future targets.
 If new objects use a type of ID absent from the initial objects and literal
 application selectors, add its concrete value type with `object_id_types`.
