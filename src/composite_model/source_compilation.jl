@@ -79,13 +79,11 @@ function compiled_model_source(
         "end\n\n",
         "function ", function_name,
         "(simulation::PlantSimEngine.Simulation; steps::Integer=1)\n",
-        "    steps >= 0 || error(\"`steps` must be non-negative, got \$(steps).\")\n",
+        "    timesteps = PlantSimEngine._simulation_step_range(simulation, steps)\n",
         "    PlantSimEngine._compiled_source_assert_compatible(\n",
         "        simulation, ", repr(source_id), ",\n",
         "    )\n",
-        "    first_step = simulation.current_step + 1\n",
-        "    final_step = simulation.current_step + steps\n",
-        "    for timestep in first_step:final_step\n",
+        "    for timestep in timesteps\n",
         "        due_applications = PlantSimEngine._compiled_source_prepare_step!(\n",
         "            simulation, timestep,\n",
         "        )\n",
@@ -208,9 +206,9 @@ end
 
 function _compiled_source_application_models(application::CompiledModelApplication)
     models = Any[_application_default_model(application)]
-    if !isnothing(application.model_overrides)
-        for object_id in sort!(collect(keys(application.model_overrides)); by=id -> string(id.value))
-            push!(models, application.model_overrides[object_id])
+    if !isnothing(_application_model_overrides(application))
+        for object_id in sort!(collect(keys(_application_model_overrides(application))); by=_object_id_text)
+            push!(models, _application_model_overrides(application)[object_id])
         end
     end
     unique_models = Any[]
@@ -589,6 +587,7 @@ function _compiled_source_module_path(source_module::Module)
         parent === current && break
         current = parent
     end
+    current === Main && pushfirst!(names, :Main)
     return join(string.(names), ".")
 end
 
@@ -618,7 +617,7 @@ function _compiled_source_concrete_type_name(model)
 end
 
 function _compiled_source_imports(kernels)
-    imports = String["import PlantSimEngine\n", "import PlantMeteo\n"]
+    imports = String["import PlantSimEngine\n", "import PlantSimEngine: PlantMeteo\n"]
     roots = Set{Module}()
     for kernel in kernels
         root = _compiled_source_root_module(kernel.source_module)
@@ -944,9 +943,9 @@ function _compiled_source_prepare_target!(
     shared_environment,
 )
     status = isempty(target.input_bindings) ?
-             target.status :
+             target.status_view.status :
              _materialize_model_inputs!(
-        target.status,
+        target.status_view.status,
         target.input_bindings,
         simulation.compiled,
         application,
@@ -968,10 +967,13 @@ function _compiled_source_prepare_target!(
         target.object_id,
         target.bound_inputs,
         target.output_targets,
+        target.call_bindings,
         simulation.temporal_streams,
         simulation.output_retention,
         time,
         simulation.constants,
+        true,
+        _NO_ENVIRONMENT_OVERRIDE,
     )
     return status, environment, context
 end
@@ -1019,7 +1021,7 @@ function _compiled_source_kernel! end
 
 function _compiled_source_run_call_target!(
     source_id::Val,
-    targets::CallTargets,
+    invocation::Union{CallTargets,CallTarget},
     application::CompiledModelApplication,
     target::CompiledExecutionTarget,
     publish::Bool,
@@ -1027,54 +1029,41 @@ function _compiled_source_run_call_target!(
     environment,
     frame,
 )
-    _record_call_execution!(target.call_context_cache, frame)
+    cache = target.call_context_cache
+    _record_call_execution!(cache, frame)
     status = _materialize_model_inputs!(
-        target.status,
+        target.status_view.status,
         target.input_bindings,
-        targets.compiled,
+        invocation.compiled,
         application,
-        targets.temporal_streams,
-        targets.time,
+        invocation.temporal_streams,
+        invocation.time,
     )
     environment_value = sampled_environment isa UnspecifiedModelEnvironment ?
                         _model_environment_for_binding(
-        targets.environment_bindings,
+        invocation.environment_bindings,
         application,
         target.environment_binding,
-        targets.time,
+        invocation.time,
         environment,
     ) : sampled_environment
-    publication_allowed = publish && targets.publication_allowed
-    reusable_context =
-        target.context isa RunContext &&
-        typeof(target.context.environment) === typeof(environment)
-    context = _prepare_model_execution_context!(
-        reusable_context ? target.context : nothing,
-        targets.compiled,
-        targets.environment_bindings,
-        application,
-        target.object_id,
-        target.bound_inputs,
-        target.output_targets,
-        targets.temporal_streams,
-        targets.output_retention,
-        targets.time,
-        targets.constants,
-        publication_allowed,
-        environment,
-    )
-    reusable_context && (target.context = context)
-    _compiled_source_kernel!(
-        source_id,
-        Val(application.id),
-        target.model,
-        status,
-        environment_value,
-        targets.constants,
-        context,
-    )
-    if publication_allowed
-        _publish_evaluated_call!(frame, target.output_bindings, context)
+    publication_allowed = publish && invocation.publication_allowed
+    acquired = !cache.in_use
+    acquired && (cache.in_use = true)
+    try
+        context = _prepare_cached_call_context!(
+            cache, acquired, invocation.compiled, invocation.environment_bindings,
+            application, target.object_id, target.bound_inputs, target.output_targets,
+            target.call_bindings, invocation.temporal_streams, invocation.output_retention,
+            invocation.time, invocation.constants, publication_allowed, environment,
+        )
+        _compiled_source_kernel!(source_id, Val(application.id), target.model, status,
+            environment_value, invocation.constants, context)
+        if context.publication_allowed
+            _publish_evaluated_call!(frame, target.output_bindings, context)
+        end
+    finally
+        acquired && (cache.in_use = false)
     end
     return nothing
 end
@@ -1102,19 +1091,29 @@ function _compiled_source_run_call!(
     selected_environment = environment isa NoEnvironmentOverride ?
                            context.environment :
                            environment
+    return _compiled_source_run_call_targets!(source_id, targets, publish,
+        sampled_environment, selected_environment)
+end
+
+function _compiled_source_run_call_targets!(source_id::Val, targets::CallTargets,
+    publish::Bool, sampled_environment, selected_environment,
+)
     frame = _active_call_evaluation()
-    for batch in targets.execution_batches
-        for target in batch.targets
-            _compiled_source_run_call_target!(
-                source_id,
-                targets,
-                batch.application,
-                target,
-                publish,
-                sampled_environment,
-                selected_environment,
-                frame,
-            )
+    batches = _materialize_call_execution_batches!(targets)
+    for index in eachindex(batches)
+        _with_call_execution_batch(targets, batches, index) do batch
+            for target in batch.targets
+                _compiled_source_run_call_target!(
+                    source_id,
+                    targets,
+                    batch.application,
+                    target,
+                    publish,
+                    sampled_environment,
+                    selected_environment,
+                    frame,
+                )
+            end
         end
     end
     if publish && targets.publication_allowed
@@ -1123,6 +1122,18 @@ function _compiled_source_run_call!(
             _record_evaluated_call_clock!(
                 frame, targets.output_retention, application_id, targets.time,
             )
+        end
+    end
+    return targets
+end
+
+function _compiled_source_run_call_targets!(source_id::Val,
+    targets::AbstractVector{<:CallTarget}, publish::Bool, sampled_environment, selected_environment,
+)
+    for target in targets
+        _with_call_target_entry(targets, target) do actual
+            _compiled_source_run_call_target!(source_id, actual, publish,
+                sampled_environment, selected_environment)
         end
     end
     return targets
@@ -1145,62 +1156,16 @@ function _compiled_source_run_call!(
     end
     selected_environment = environment isa NoEnvironmentOverride ?
                            target.environment : environment
-    frame = _record_call_execution!(target.context_cache)
-    status = _materialize_model_inputs!(
-        target.status,
-        target.temporal_inputs,
-        target.compiled,
-        target.application,
-        target.temporal_streams,
-        target.time,
-    )
-    environment_value = sampled_environment isa UnspecifiedModelEnvironment ?
-                        _model_environment_for_binding(
-        target.environment_bindings,
-        target.application,
-        target.environment_binding,
-        target.time,
-        selected_environment,
-    ) : sampled_environment
-    publication_allowed = publish && target.publication_allowed
-    _prepare_runtime_call_targets!(
-        target.calls,
-        target.compiled,
-        target.environment_bindings,
-        target.temporal_streams,
-        target.output_retention,
-        target.time,
-        target.constants,
-        publication_allowed,
-        selected_environment,
-    )
-    context = RunContext(
-        target.compiled,
-        target.environment_bindings,
-        target.application,
-        target.object_id,
-        target.calls,
-        target.bound_inputs,
-        target.output_targets,
-        target.temporal_streams,
-        target.output_retention,
-        target.time,
-        target.constants,
-        publication_allowed,
-        selected_environment,
-    )
-    _compiled_source_kernel!(
-        source_id,
-        Val(target.application.id),
-        target.model,
-        status,
-        environment_value,
-        target.constants,
-        context,
-    )
-    if publication_allowed
-        _publish_evaluated_call!(frame, target.output_bindings, context)
-    end
+    return _compiled_source_run_call_target!(source_id, target, publish,
+        sampled_environment, selected_environment)
+end
+
+function _compiled_source_run_call_target!(source_id::Val, target::CallTarget,
+    publish::Bool, sampled_environment, selected_environment,
+)
+    _compiled_source_run_call_target!(source_id, target, target.application,
+        target.execution_target, publish, sampled_environment, selected_environment,
+        _active_call_evaluation())
     return target
 end
 
@@ -1214,12 +1179,16 @@ function _compiled_source_run_initializer!(
         "Initializer `$(name)` cannot run inside a non-publishing hard call. " *
         "Keep its creator application root-scheduled.",
     )
+    requested_ids = _call_target_object_ids(runtime_model(context), object)
+    return _with_named_call(_selected_source_initializer!, context.calls, name, context,
+        source_id, requested_ids)
+end
+
+function _selected_source_initializer!(cached_targets, context::RunContext,
+    name::Symbol, source_id::Val, requested_ids)
     model = runtime_model(context)
-    requested_ids = _call_target_object_ids(model, object)
     targets = _targeted_new_object_call_targets(
-        context,
-        name,
-        requested_ids;
+        context, name, requested_ids, _synchronized_named_call(cached_targets, context, name);
         initializer=true,
     )
     target = only(targets)

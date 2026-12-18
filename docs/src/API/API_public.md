@@ -24,6 +24,7 @@ time-based inputs can instead read saved results.
   represents one entity, such as a plant or organ, with a unique ID that stays
   the same and its own status. The optional `name` is display text and does
   not need to be unique. The graph viewer shows the ID when no name is given.
+  Each mutable `Object` belongs to one `CompositeModel` at a time.
 - Use `One(id=:leaf_1)` to select a particular object, or
   `object_ids(model; id=:leaf_1)` to query its ID. Labels such as `scale=:Leaf`
   select groups. IDs can also be numbers, including IDs imported from an MTG.
@@ -43,6 +44,27 @@ time-based inputs can instead read saved results.
   model application. When `name` is omitted, the process name identifies the
   application. Separate applications of the same process need explicit,
   distinct names.
+
+### Independent scenarios
+
+When comparing treatments, create a fresh plant and status for each model.
+Both plants can have the same ID.
+
+```julia
+using PlantSimEngine
+
+plant() = Object(:p; status=Status(height=1.0))
+control = CompositeModel(plant())
+treatment = CompositeModel(plant())
+model_status(treatment, :p).height = 1.5
+@assert model_status(control, :p).height == 1.0
+```
+
+Reusing the same `Object` would share its topology and mutable state.
+PlantSimEngine rejects that registration. Use `deepcopy(object)` for a
+detached copy of the current state, or `remove_object!` before moving an
+object to another model. A shared `CompositeModelTemplate` lets you reuse
+the process definitions. Explicitly shared status references still share values.
 
 ### Coupling
 
@@ -417,9 +439,21 @@ re-exported by PlantSimEngine.
 
 ## Native compilation
 
-`Compilation.prepare(model; constants=Constants())` prepares the supported
-one-object subset of `CompositeModel`. Use `continue!`, `step!`,
-`current_step`, and `final_state` with the returned program.
+`Compilation.prepare(model; constants=Constants(), growth=false, outputs=:none)`
+returns a private `Simulation` at step zero from a fresh `CompositeModel`.
+The default fixes the objects and their bindings at preparation. A scene can
+include multiple objects, time-varying weather and calls between models.
+Use `step!`, `continue!`, `current_step`, `final_state` and `outputs` as for
+an ordinary simulation.
+
+Use `growth=true` for topology changes. Preparation then uses each
+application's declarations to prepare its future targets.
+If new objects use a type of ID absent from the initial objects and literal
+application selectors, add its concrete value type with `object_id_types`.
+For example, `object_id_types=(Tuple{Symbol,Symbol,Int},)` admits both
+`(:palm, :Leaf, 1)` and `(:palm, :Leaf, 2)`. Each remains a distinct object.
+Existing integer and symbol IDs keep their types.
+
 `Compilation.compile(app_project; destination, name="simulation")` builds
 and bundles a named Julia app when JuliaC is loaded. The
 [compilation guide](../guides/compile_scenario.md) shows both steps.
@@ -437,8 +471,13 @@ ordinary simulations, use `Diagnostics.explain_*` with a `CompositeModel`
 to inspect the setup.
 
 Examples include `Advanced.compile_composite_model`, `Advanced.refresh_bindings!`, and
-the `Advanced.CompiledCompositeModel` family. These qualified APIs may evolve more
-quickly than the default modeling interface.
+the `Advanced.CompiledCompositeModel` family. Configure applications and their
+connections in the `CompositeModel` constructor, then call
+`Advanced.compile_composite_model(model)` or `Advanced.refresh_bindings!(model)`.
+`force=true` refreshes declarations of the configuration already held by the
+model, subject to its prepared Status schema. Construct another `CompositeModel`
+for a different prepared schema. These qualified APIs may evolve more quickly
+than the default modeling interface.
 
 ## Index
 
