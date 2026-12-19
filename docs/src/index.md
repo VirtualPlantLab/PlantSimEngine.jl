@@ -26,6 +26,9 @@ tt_cu = canopy_out[canopy_out.variable .== :TT_cu, :value]
 seconds_per_day = Dates.value.(Second.(meteo_day[:duration]))
 absorbed_par_day = appfd .* seconds_per_day ./ 1e6
 
+include("light_demo.jl")
+LightDemo.write_data(meteo_day, tt_cu, lai, absorbed_par_day)
+
 canopy_figure = Figure(size=(720, 490), fontsize=16)
 ax_lai = Axis(canopy_figure[1, 1], ylabel="LAI (m² m⁻²)")
 lines!(ax_lai, tt_cu, lai, color="#156f64", linewidth=2.5)
@@ -67,24 +70,127 @@ axislegend(ax_response; position=:lt, framevisible=false)
 save("home-model-comparison.svg", comparison_figure)
 ```
 
+```@raw html
+<section class="pse-light-demo" aria-labelledby="light-question" hidden>
+  <div class="labintro">
+    <div>
+      <h2 id="light-question">How much light does a crop absorb?</h2>
+      <p>Pick one model for each process, or select a result in the table to see how it was calculated.</p>
+    </div>
+    <div class="day">
+      <button aria-label="Previous day">‹</button>
+      <label class="date">
+        <output for="light-day"></output>
+        <input id="light-day" type="range" min="0" value="13" aria-label="Day of the example">
+      </label>
+      <button aria-label="Next day">›</button>
+    </div>
+  </div>
+  <div class="labcols">
+    <div class="choices" role="group" aria-labelledby="area-choice">
+      <h3 id="area-choice"><span>1</span> Leaf area</h3>
+      <button><span>Thermal time</span><small>Whole canopy · Daily</small></button>
+      <button><span>Sum leaf areas</span><small>Leaves → plants · Daily</small></button>
+      <button><span>Use observations</span><small>Plot · Weekly sample</small></button>
+    </div>
+    <div class="choices" role="group" aria-labelledby="light-choice">
+      <h3 id="light-choice"><span>2</span> Light interception</h3>
+      <button><span>Daily light budget</span><small>Uniform canopy · Daily</small></button>
+      <button><span>Hourly light profile</span><small>Uniform canopy · Hourly</small></button>
+      <button><span>Patchy canopy</span><small>Two patches · Hourly</small></button>
+    </div>
+    <div class="readout">
+      <div class="result-top">
+        <h3>Absorbed <abbr title="Photosynthetically active radiation">PAR</abbr></h3>
+        <span></span>
+      </div>
+      <div class="metric" aria-live="polite" aria-atomic="true">
+        <b></b> <span>mol photons m⁻² d⁻¹</span>
+      </div>
+      <div class="profile"></div>
+      <div class="legend"><span>Incoming</span><span>Absorbed</span><span class="unit"></span></div>
+    </div>
+  </div>
+  <div class="flow" aria-live="polite"><span></span><i>→</i><b></b><i>→</i><span></span></div>
+  <div class="compare">
+    <div>
+      <h3>Nine ways to model the same day</h3>
+      <p>Daily absorbed PAR in mol photons per m² of ground.</p>
+      <table class="matrix" aria-label="Absorbed PAR by model combination">
+        <thead><tr>
+          <th scope="col">Leaf area ↓</th><th scope="col">Daily</th>
+          <th scope="col">Hourly</th><th scope="col">Patchy</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <aside aria-live="polite">
+      <h3></h3><p></p><p></p>
+      <button></button>
+    </aside>
+  </div>
+  <div class="footnote">
+    PlantSimEngine runs this example when the documentation is built. Leaf masses, survey data and hourly light profiles are illustrative.
+  </div>
+  <details>
+    <summary>See the equations, inputs and assumptions</summary>
+    <p><b>Weather.</b> The daily light budget comes from the bundled weather file.
+      We convert photosynthetically active radiation (PAR) to photons at 4.57 µmol J⁻¹.
+      The hourly profile follows a half-sine from 05:00 to 19:00, normalized to preserve the daily total.</p>
+    <p><b>Leaf area index (LAI).</b> Each choice supplies m² of leaves per m² of ground.
+      The canopy model uses accumulated thermal time through the selected day.
+      Alternatively, sum the areas of three leaves on each of two plants occupying 1 m² of ground.
+      A third option uses a synthetic weekly survey and holds the last observation for seven days.</p>
+    <p><b>Light interception.</b> Beer’s law gives an absorbed fraction of 1 − exp(−0.6 × LAI).
+      Each day we hold LAI constant. The patchy model uses two equal areas with 0.4 and 1.6 times the
+      mean LAI, under the same incident light. We average their absorption and sum the hourly amounts.</p>
+    <p><a href="light_demo.jl">Read the Julia source</a> ·
+      <a href="guides/data/forcing_observations.html">Use observations</a> ·
+      <a href="journeys/users/cadences.html">Combine time steps</a></p>
+  </details>
+</section>
+```
+
 # From process models to plant simulations
 
-PlantSimEngine connects and runs models of plant processes such as light
-interception, photosynthesis and growth. You choose the equations, using
-[existing model packages](#Scientific-models-and-further-reading) or writing
-your own. PlantSimEngine manages their
-connections, execution order, time steps and simulation outputs in Julia.
+PlantSimEngine connects and runs models of processes such as light interception,
+photosynthesis and growth. You choose the equations, the objects they apply
+to and how often they run. PlantSimEngine handles the exchange of values,
+execution order and simulation outputs.
 
-You can represent a whole crop canopy, individual plants, or their organs.
-**You choose the level of detail; 3D geometry is optional.** Small, testable
-models and clear reports on their connections also support
-[AI-assisted model development](agent_skill.md).
+## Which model choices matter?
 
-For scientific equations, explore packages such as
-[PlantBiophysics.jl](https://github.com/VEZY/PlantBiophysics.jl), for plant
-biophysical processes, and [XPalm](https://github.com/PalmStudio/XPalm.jl), for
-oil-palm growth. Their documentation describes the models, assumptions and
-supported package versions.
+With three options for each of two processes, you can compare nine combinations.
+With five such processes, you have 243 candidates before checking their inputs,
+units and time steps. A model that needs soil water, for example, requires a
+source for that extra input.
+
+The idea behind **Model Architecture Discovery** is to test which processes,
+equations and scales are worth including for a particular question. In the
+example above, a single daily calculation gives the same total as 24 hourly
+calculations for a uniform canopy. To estimate the midday peak, you need a
+finer time step. To test whether modelling patches improves the prediction,
+compare both versions against independent measurements and consider the data
+and computing time each requires.
+
+## Explore three modelling approaches
+
+```@raw html
+<div class="VPFeatures">
+  <a class="VPFeature" href="journeys/users/one_object.html">
+    <div class="title">Crop and canopy models</div>
+    <div class="details">Connect phenology, canopy development and resource capture without representing every organ.</div>
+  </a>
+  <a class="VPFeature" href="journeys/users/one_plant.html">
+    <div class="title">Functional–structural models</div>
+    <div class="details">Apply processes to individual organs and connect their exchanges as plants grow.</div>
+  </a>
+  <a class="VPFeature" href="journeys/users/maespa_synthesis.html">
+    <div class="title">Plant–environment interactions</div>
+    <div class="details">Combine leaf, canopy and soil processes with different time steps and shared resources.</div>
+  </a>
+</div>
+```
 
 ## Bridging the gap between crop and functional–structural modelling
 
@@ -95,13 +201,13 @@ whole, describe individual organs, or include their positions in 3D. Reuse
 the shared models and adapt the processes and connections that depend on
 that detail.
 
-XPalm illustrates this approach: its core growth and development models can
+In XPalm, the same core growth and development models can
 run with or without a 3D representation of the palm. This provides a
 foundation for investigating questions about spatial differences in light
 or local carbon allocation, by adding the appropriate models while
 retaining the shared core.
 
-## See what you can build
+## A canopy over a season and a plant in 3D
 
 These examples illustrate two levels of detail: a whole crop canopy and a
 plant described by individual organs.
@@ -121,15 +227,15 @@ plant described by individual organs.
 
 For plant–environment interactions, the
 [MAESPA-style example](journeys/users/maespa_synthesis.md) combines two species,
-leaf exchanges, soil water and daily growth. It is an advanced teaching
-example of coupling these processes, rather than a validated reproduction of
-MAESPA.
+leaf exchanges, soil water and daily carbon allocation. This teaching example
+illustrates how the processes interact. It has not been validated against MAESPA.
 
 ## Compare a different hypothesis
 
 What happens if carbon gain stops increasing in proportion to absorbed light?
 Here, the same small simulation is run with a linear response and then a
-saturating response. Only the carbon-gain model changes. Both models simulate the same process, so we can just replace one by another, and PlantSimEngine handles the rest: **how, where and when the model is called**, relative to other models, objects (organs/plants/scene), and simulation rate.
+saturating response. Only the carbon-gain model changes. Both equations have
+compatible inputs and outputs, so the rest of the simulation can stay the same.
 
 ![Two teaching models predict different carbon gains from the same absorbed light: a linear response and a saturating response.](home-model-comparison.svg)
 
@@ -160,33 +266,12 @@ alternatives and check whether their inputs require different connections.
   models run on many organs.
   [Read about the design and performance of PlantSimEngine](introduction/why_plantsimengine.md).
 
-## Work with an AI coding agent
+## Compile and share your simulation
 
-```@example
-Main.DocsSources.connect_agent() # hide
-```
-
-Copy the setup prompt and paste it into your coding agent to get started.
-
-An **AI coding agent** is software that can read and edit code and run tests
-with your development tools. With a recent frontier coding or reasoning model,
-access to Julia, and the relevant papers and data, you can ask it to implement
-scientific models, couple components, investigate unexpected results, or
-prepare a calibration and independent evaluation.
-
-> Compare my radiation-use efficiency model with the FvCB, Medlyn, and
-> Monteith components from PlantBiophysics using [scenario and input data].
-> Explain the required changes in inputs, units, and timing, then compare
-> their predictions against [independent observations]. Keep any additional
-> scientific assumptions explicit.
-
-Install the versioned [AI agent skill](agent_skill.md) to provide the
-PlantSimEngine API, scientific contracts, diagnostics, and executable examples.
-The guide includes concise prompts for paper implementation, coupling,
-debugging, observation forcing, calibration, and evaluation. Describe the
-result you want and supply its evidence; the agent can choose its approach.
-You remain responsible for the scientific question and the interpretation
-of the results.
+Explore a model interactively in Julia, then use the same equations to build
+a standalone executable. See how a [growing plant](guides/compile_scenario.md)
+creates its first leaf and passes the new width to another process. The
+application reads input values at launch.
 
 ## Choose your starting point
 
@@ -249,6 +334,34 @@ names. The result table contains their outputs over time. The
 [step-by-step tutorial](journeys/users/one_object.md) explains these connections
 and shows how to continue a simulation; the
 [plotting guide](guides/data/outputs_plotting.md) explains how to display results.
+
+## Work with an AI coding agent
+
+```@example
+Main.DocsSources.connect_agent() # hide
+```
+
+Copy the setup prompt and paste it into your coding agent to get started.
+
+An **AI coding agent** is software that can read and edit code and run tests
+with your development tools. With a recent frontier coding or reasoning model,
+access to Julia, and the relevant papers and data, you can ask it to implement
+scientific models, couple components, investigate unexpected results, or
+prepare a calibration and independent evaluation.
+
+> Compare my radiation-use efficiency model with the FvCB, Medlyn, and
+> Monteith components from PlantBiophysics using [scenario and input data].
+> Explain the required changes in inputs, units, and timing, then compare
+> their predictions against [independent observations]. Keep any additional
+> scientific assumptions explicit.
+
+Install the versioned [AI agent skill](agent_skill.md) to provide the
+PlantSimEngine API, scientific contracts, diagnostics, and executable examples.
+The guide includes concise prompts for paper implementation, coupling,
+debugging, observation forcing, calibration, and evaluation. Describe the
+result you want and supply its evidence; the agent can choose its approach.
+You remain responsible for the scientific question and the interpretation
+of the results.
 
 ## Scientific models and further reading
 

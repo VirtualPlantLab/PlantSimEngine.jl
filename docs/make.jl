@@ -33,31 +33,15 @@ DocMeta.setdocmeta!(PlantSimEngine, :DocTestSetup, :(using PlantSimEngine, Plant
 
 home = (
     name="PlantSimEngine.jl",
-    text="Build plant simulations from connected process models",
-    tagline="Combine models of growth and plant–environment interactions in Julia, " *
-            "from crop canopies to individual plants and organs.",
+    text="Build plant and crop models in Julia",
+    tagline="Which processes and scales matter for your predictions? " *
+            "Combine models across space and time, swap equations and use field measurements " *
+            "in place of simulated values.",
     image="assets/logo.png",
     actions=[
-        (text="Couple existing models", link="journeys/users/one_object.html", theme="brand"),
+        (text="Run your first simulation", link="journeys/users/one_object.html", theme="brand"),
         (text="Write a process model", link="journeys/modelers/basic_model.html", theme="alt"),
         (text="Build an executable", link="guides/compile_scenario.html", theme="alt"),
-    ],
-    features=[
-        (
-            title="Crop and canopy models",
-            details="Connect phenology, canopy development and resource capture without representing every organ.",
-            link="journeys/users/one_object.html",
-        ),
-        (
-            title="Functional–structural models",
-            details="Apply processes to individual organs and connect their exchanges as plants grow.",
-            link="journeys/users/one_plant.html",
-        ),
-        (
-            title="Plant–environment interactions",
-            details="Combine leaf, canopy and soil processes, with different time steps and shared resources.",
-            link="journeys/users/maespa_synthesis.html",
-        ),
     ],
 )
 
@@ -73,7 +57,7 @@ makedocs(;
         version=get(ENV, "GITHUB_REF_TYPE", "") == "tag" ? get(ENV, "GITHUB_REF_NAME", "dev") : "dev",
         logo="assets/logo.png",
         home,
-        description="Connect process models for crop canopies, plant architectures and plant–environment interactions in Julia, with tools for AI-assisted model development.",
+        description="Build plant and crop models in Julia. Test alternative equations, spatial scales and time steps against observations.",
     ), pages=[
         "Home" => "index.md",
         "Start here" => [
