@@ -40,6 +40,7 @@ home = (
     actions=[
         (text="Couple existing models", link="journeys/users/one_object.html", theme="brand"),
         (text="Write a process model", link="journeys/modelers/basic_model.html", theme="alt"),
+        (text="Build an executable", link="guides/compile_scenario.html", theme="alt"),
     ],
     features=[
         (

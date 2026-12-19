@@ -33,19 +33,20 @@ It does **not** automatically copy numerical attributes into `Status`,
 where models read and store their values. Supply a function that returns a
 `Status` for each node to choose which attributes to import. It can read the
 node's attributes, provide missing initial values, or return an empty
-`Status()`. This function runs when you create the `CompositeModel`.
+`Status()`.
 
-In the example below, it initializes carbon biomass only for leaves. The
-plant-scale model reads the leaf areas calculated from that biomass, so it
-does not need its own carbon biomass value.
+PlantSimEngine calls `status_from_node(node)` once per node in the initial
+tree. Here the two leaves start with 50 and 100 g C respectively, while the
+plant starts with an empty `Status`. If your measurements are in a separate
+table, the same function can look them up by `MultiScaleTreeGraph.node_id(node)`.
 
 ```@example import_mtg
-initial_status(node) = MultiScaleTreeGraph.symbol(node) == :Leaf ?
+status_from_node(node) = MultiScaleTreeGraph.symbol(node) == :Leaf ?
     Status(carbon_biomass=node[:carbon_biomass]) : Status()
 
 model = CompositeModel(
     root;
-    status=initial_status,
+    status=status_from_node,
     applications=(
         ModelSpec(ToyLeafSurfaceModel(0.02);
             name=:leaf_surface, on=Many(scale=:Leaf)),
@@ -58,6 +59,8 @@ model = CompositeModel(
     ),
 )
 
+@assert model_status(model, leaf_1).carbon_biomass == 50.0 # hide
+@assert model_status(model, leaf_2).carbon_biomass == 100.0 # hide
 DataFrames.select(DataFrame(Diagnostics.explain_objects(model)), :id, :scale, :parent)
 ```
 
@@ -71,11 +74,15 @@ plant_area = final_state(simulation, One(scale=:Plant)).surface
 plant_area
 ```
 
+If you only need a list of objects, you can import the original tree with
+`objects_from_mtg(root; status=status_from_node)`. Use `CompositeModel(root; ...)`
+to keep the link to the source nodes and grow the plant as shown below.
+
 ## Keep the link to the MTG when the plant grows
 
-`add_organ!` creates the new node and returns its model status. Give the
-leaf its starting biomass through `initial_status`. Use `attributes` for
-tree data such as a field tag or geometry.
+For a leaf born during the simulation, `add_organ!` creates the node and
+returns its `Status`. It skips `status_from_node`. Give this third leaf
+25 g C through `initial_status` and a field tag through `attributes`.
 
 ```@example import_mtg
 young = add_organ!(root, model, "/", :Leaf, 1; index=3,
@@ -83,12 +90,13 @@ young = add_organ!(root, model, "/", :Leaf, 1; index=3,
 continue!(simulation; steps=1)
 node = source_node(model, young)
 @assert node[:tag] == "leaf 3" # hide
+@assert !hasproperty(young, :tag) # hide
+@assert young.carbon_biomass == 25.0 # hide
 @assert young.surface ≈ 0.5 # hide
 (area=young.surface, tag=node[:tag])
 ```
 
-The original import callback runs when you construct the model. During
-growth, each new leaf uses the field types and numerical conversions
+During growth, each new leaf uses the field types and numerical conversions
 prepared for its models. `source_node(model, young)` returns the live MTG
 node, and `object_id(model, node)` gives its simulation identifier.
 The values in `initial_status` initialize the organ once. If a geometry
@@ -127,7 +135,3 @@ storage type even when the plant starts without leaves. Use MTG `attributes`
 for annotations that no simulation model reads or writes.
 
 See [Growth within a time step](../../tutorials/growing_plant/part1_growth.md).
-
-Use `objects_from_mtg(root; status=initial_status)` when you only want a
-list of `Object`s to assemble yourself. It does not keep the node-to-object
-lookup needed to find nodes or create new organs through the MTG later.

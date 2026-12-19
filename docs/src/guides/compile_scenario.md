@@ -207,6 +207,18 @@ sim = run!(PSELeafGrowth.make_model(); steps=4, outputs=:all)
 last.(outputs(sim)[(:observation, ObjectId(2), :observed_mm)]) # [1.5, 2.0, 2.5]
 ```
 
+The executable reads the emergence day and initial width from its two
+arguments. Its `@main` function sets these values on the plant's bud before
+the first step, then prints the leaf width and the observation at each step
+from emergence onwards.
+
+```@eval
+Main.DocsSources.section(
+    "examples/compiled_leaf_growth/src/PSELeafGrowth.jl",
+    "function (@main)(args)", "\n\nend",
+)
+```
+
 In the JuliaC build environment from above, build the executable.
 
 ```julia

@@ -194,7 +194,8 @@ of the results.
 |:--|:--|
 | [Couple existing models](journeys/users/one_object.md) | Start with three teaching models, supply weather, run a simulation and read its results. |
 | [Write a process model](journeys/modelers/basic_model.md) | Implement an equation, declare its inputs and outputs, test it and use it in a simulation. |
-| [Understand how the pieces fit together](journeys/users/mental_model.md) | Learn the few ideas shared by both workflows, before reading detailed configuration. |
+| [Build an executable with JuliaC](guides/compile_scenario.md) | Run a fixed scene or a growing plant with the same model equations you use in Julia. Change input values at launch and compare the results with `run!`. |
+| [Understand how the pieces fit together](journeys/users/mental_model.md) | Learn how objects, models and their connections form a simulation. |
 
 The examples introduce Julia as it is needed. If you are new to the language,
 start with [installation](prerequisites/installing_plantsimengine.md) and

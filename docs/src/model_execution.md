@@ -501,8 +501,8 @@ leaf_status = add_organ!(
     :Leaf,
     3;
     index=4,
-    attributes=(area=0.01,),
-    initial_status=(biomass=0.0,),
+    initial_status=(area=0.01, biomass=0.0),
+    attributes=(tag="L4",),
 )
 remove_object!(model, :old_leaf)
 reparent_object!(model, :leaf_3, :plant_2)
@@ -510,12 +510,13 @@ move_object!(model, :leaf_4, new_geometry)
 update_geometry!(model, :leaf_5, new_geometry)
 ```
 
-Use `add_organ!` when the plant structure comes from an MTG. It creates the
-node, registers its explicit `initial_status`, and marks its connections for
-updating. MTG `attributes` remain annotations and geometry; they do not become
-runtime variables. The `status(node)` accessor supplied to `CompositeModel`
-imports the initial tree only. Supply newborn scientific values explicitly,
-and use `source_node(model, leaf_status)` to retrieve the new source node.
+Use `add_organ!` when the plant structure comes from an MTG. Here
+`initial_status` sets `leaf_status.area` and `leaf_status.biomass` for the
+leaf's models. Retrieve the field tag from the MTG with
+`source_node(model, leaf_status)[:tag]`. For organs already present when
+you construct the model, pass a function to
+`CompositeModel(root; status=status_from_node)`. It runs once per existing
+node. The [MTG example](guides/multiscale/import_mtg.md) shows both cases.
 Use `register_object!` when you already have a fully prepared `Object` to add.
 
 Adding or removing objects can change which models run and where their
