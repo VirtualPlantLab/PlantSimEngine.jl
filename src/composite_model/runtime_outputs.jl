@@ -8725,11 +8725,75 @@ function _model_request_clock(request, timeline)
     return clock
 end
 
+# Index the first free row for each requested step. Memberships are inclusive,
+# so a range contributes +1 at its first step and -1 just after its last.
+# Some objects leave before the next tick of a slow request clock.
+function _held_output_offsets(times, sources)
+    offsets = zeros(Int, length(times) + 1)
+    for source in sources
+        slots = _held_output_slots(times, source.membership)
+        isempty(slots) && continue
+        offsets[first(slots)] += 1
+        offsets[last(slots) + 1] -= 1
+    end
+    active = total = 0
+    for i in eachindex(times)
+        active += offsets[i]
+        offsets[i] = total + 1
+        total += active
+    end
+    return offsets, total
+end
+
+function _held_output_slots(times, membership)
+    lo = searchsortedfirst(times, membership.start_time)
+    hi = isnothing(membership.end_time) ? length(times) :
+         searchsortedlast(times, membership.end_time)
+    return lo:hi
+end
+
+# Dispatch once per series. The initial value comes first, and a publication
+# at the same timestamp supersedes it. Each re-entry starts a new cursor.
+function _write_held_output!(rows, offsets, times, slots, dates, scale, process,
+    application_id, variable, object_id, samples)
+    cursor = firstindex(samples)
+    for slot in slots
+        time = times[slot]
+        while cursor < lastindex(samples) && samples[cursor + 1][1] <= time
+            cursor += 1
+        end
+        value = samples[cursor][2]
+        rows[offsets[slot]] = (
+            timestep=time,
+            datetime=_model_output_datetime(dates, time),
+            scale=scale,
+            process=process,
+            application_id=application_id,
+            variable=variable,
+            object_id=object_id,
+            value=isnothing(value) ? missing : value,
+        )
+        offsets[slot] += 1
+    end
+    return nothing
+end
+
+function _held_output_rows(sim, sources, clock, declared_scale, application, variable)
+    times = [t for t in 1:sim.current_step if _should_run_at_time(clock, float(t))]
+    offsets, total = _held_output_offsets(times, sources)
+    rows = Vector{NamedTuple}(undef, total)
+    for source in sources
+        slots = _held_output_slots(times, source.membership)
+        scale = isnothing(declared_scale) ? source.scale : declared_scale
+        _write_held_output!(rows, offsets, times, slots, sim.output_datetimes,
+            scale, application.process, application.id, variable,
+            source.object_id.value, source.samples)
+    end
+    return rows
+end
+
 function _model_requested_value(samples, time, t_start, policy, timeline)
-    if policy isa HoldLast
-        value = _model_latest_sample(samples, time)
-        return isnothing(value) ? missing : value
-    elseif policy isa Interpolate
+    if policy isa Interpolate
         value = _model_interpolated_sample(samples, time, policy)
         return isnothing(value) ? missing : value
     elseif policy isa Union{Integrate,Aggregate}
@@ -8779,31 +8843,24 @@ function _model_requested_output_rows(
         for membership in target.memberships
     ]
     isempty(source_rows) && return NamedTuple[]
-    nonempty_source_rows = [row for row in source_rows if !isempty(row.samples)]
-    isempty(nonempty_source_rows) && return NamedTuple[]
-    max_time = request.policy isa HoldLast ?
-               sim.current_step :
-               maximum(last(row.samples)[1] for row in nonempty_source_rows)
+    # Every series includes its membership's initial value. Preserve the
+    # public time-major order, including textual object IDs within each step.
+    sort!(source_rows; by=row -> (_object_id_text(row.object_id), row.membership.start_time))
+    if request.policy isa HoldLast
+        return _held_output_rows(sim, source_rows, clock, declared_scale, application, request.var)
+    end
+    max_time = maximum(last(row.samples)[1] for row in source_rows)
     rows = NamedTuple[]
     for time in 1:Int(floor(max_time))
         _should_run_at_time(clock, float(time)) || continue
         t_start = float(time) - float(clock.dt) + 1.0
-        for row in sort!(
-            nonempty_source_rows;
-            by=row -> (
-                _object_id_text(row.object_id),
-                row.membership.start_time,
-            ),
-        )
+        for row in source_rows
             membership_end = isnothing(row.membership.end_time) ?
                              float(sim.current_step) :
                              row.membership.end_time
             row.membership.start_time <= float(time) <= membership_end ||
                 continue
-            last_sample_time = request.policy isa HoldLast ?
-                               membership_end :
-                               last(row.samples)[1]
-            float(time) <= last_sample_time || continue
+            float(time) <= last(row.samples)[1] || continue
             push!(
                 rows,
                 (

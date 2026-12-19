@@ -136,6 +136,11 @@ The basic result table has the columns `timestep`, `datetime`,
 `application_id`, `object_id`, `variable` and `value`. Tables produced by an
 `OutputRequest` also identify `scale` and `process`.
 
+For a single request, rows are grouped by sampling step. Within a step,
+object IDs are ordered as text, so ID `10` precedes ID `2`. A selector can
+return the same objects in a different order. Use `object_id` to match
+each row to an organ, even when two result tables have the same size.
+
 `datetime` follows the global simulation step. When a model runs less often,
 each output row still uses the weather record for its global step. For an
 `OutputRequest` that holds, interpolates, or combines values, it identifies

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Collecting sampled outputs
+
+`collect_outputs` now scans each retained series forward for `HoldLast`
+requests. Rows keep their existing order, including when an organ leaves
+and re-enters a selection. The change only affects collection after a run.
+
 ### Standalone simulations with JuliaC
 
 `Compilation.prepare(model)` now returns a private `Simulation` at step zero

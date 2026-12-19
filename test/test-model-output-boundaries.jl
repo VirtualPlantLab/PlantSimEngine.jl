@@ -622,3 +622,38 @@ end
         @test time == 1.0 && boundary_value(only(samples)) == expected
     end
 end
+
+@testset "held rows retain time-major order across disjoint memberships" begin
+    scene = CompositeModel(
+        Object(0; scale=:Scene),
+        Object(21; scale=:Plant, parent=0),
+        Object(22; scale=:Plant, parent=0),
+        Object(2; scale=:Leaf, parent=21);
+        applications=(ModelSpec(BoundaryCounterModel(); name=:signal, on=Many(scale=:Leaf)),),
+        environment=(duration=Hour(1),),
+    )
+    request(name, clock) = OutputRequest(
+        Many(scale=:Leaf, within=Subtree()), :count;
+        name, application=:signal, context=21, policy=HoldLast(), clock,
+    )
+    sim = run!(scene; steps=2, outputs=[
+        request(:hourly, Hour(1)),
+        request(:sparse, ClockSpec(3.0, 2.0)),
+        request(:later, ClockSpec(12.0, 10.0)),
+    ])
+    reparent_object!(scene, 2, 22)
+    continue!(sim; steps=2)
+    reparent_object!(scene, 2, 21)
+    register_object!(scene, Object(10; scale=:Leaf, parent=21))
+    continue!(sim; steps=2)
+    remove_object!(scene, 2)
+    step!(sim)
+    collected = collect_outputs(sim; sink=nothing)
+    hourly = collected[:hourly]
+    @test [(r.timestep, r.object_id, r.value) for r in hourly] ==
+          [(1, 2, 1), (2, 2, 2), (5, 10, 1), (5, 2, 5),
+           (6, 10, 2), (6, 2, 6), (7, 10, 3)]
+    @test isequal(collected[:sparse], hourly[[2, 3, 4]])
+    @test isempty(collected[:later])
+    @test isequal(collect_outputs(sim, :hourly; sink=nothing), hourly)
+end
