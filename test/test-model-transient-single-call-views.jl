@@ -82,7 +82,7 @@ function PSE.run!(model::Middle, status, environment, constants, context)
     return nothing
 end
 
-function fixture(::Type{S}) where {S}
+function fixture(::Type{S}; outputs=:all) where {S}
     owner_capture, child_capture = Ref{Any}(), Ref{Any}()
     context_capture = Ref{Any}()
     hook = Ref{Any}(nothing)
@@ -103,7 +103,7 @@ function fixture(::Type{S}) where {S}
                 output_routing=(seen=:stream_only,),
                 environment=Environment(provider=:transient_single_view_probe)),
         ), environment=backend, type_promotion=Dict(Float64 => S))
-    simulation = run!(model; steps=1, outputs=:all, constants=(offset=zero(S),))
+    simulation = run!(model; steps=1, outputs, constants=(offset=zero(S),))
     return (; model, simulation, owner_capture, child_capture, context_capture, hook, backend)
 end
 
@@ -149,8 +149,10 @@ raw(data) = outputs(data.simulation)[(:leaf, ObjectId(:leaf), :seen)]
 end
 
 @testset "transient snapshots retain environment time and publication across metadata changes" begin
+    request = OutputRequest(One(id=:leaf), :seen; name=:leaf_history,
+        application=:leaf, policy=HoldLast(), clock=Hour(1))
     for S in (Float32, Float64)
-        data = fixture(S)
+        data = fixture(S; outputs=request)
         parent = only(call_targets(data.owner_capture[], :middle))
         trial = MutableTrial((S(30), S(40)))
         run_call!(parent; environment=trial, publish=false)
@@ -187,7 +189,7 @@ end
             @test latest.publication_allowed && old.publication_allowed
             @test latest.status === old.status
         end
-        @test sort(collect(raw(data)); by=first) == [(1.0, S(40)), (2.0, S(80))]
+        @test raw(data) == [(1.0, S(40)), (2.0, S(80))]
 
         # A retained rejected view cannot acquire permission from a later call.
         prefix = deepcopy(collect(raw(data)))
@@ -200,10 +202,29 @@ end
         # publishes at its captured time rather than the latest lookup's time.
         run_call!(accepted.optional; publish=true)
         @test accepted.optional.status.seen === S(42)
-        @test sort(collect(raw(data)); by=first) == [(1.0, S(42)), (2.0, S(80))]
+        @test raw(data) == [(1.0, S(42)), (2.0, S(80))]
+        rows = collect_outputs(data.simulation, :leaf_history; sink=nothing)
+        @test [(row.timestep, row.value) for row in rows] == [(1, S(42)), (2, S(80))]
+        @test data.simulation.output_retention.accepted_call_times[:leaf] == 2.0
         @test accepted.optional.environment === trial
         @test current.optional.environment === later
     end
+end
+
+@testset "late publications retain the newest samples in a wrapped dependency buffer" begin
+    stream = PSE.TemporalDependencyBuffer{Int}(3)
+    publish(time, value) = PSE._model_publish_sample!(stream, time, value)
+    for time in (1, 2, 4, 6)
+        publish(Float64(time), time)
+    end
+    @test collect(stream) == [(2.0, 2), (4.0, 4), (6.0, 6)]
+    publish(1.0, 10)
+    @test collect(stream) == [(2.0, 2), (4.0, 4), (6.0, 6)]
+    publish(3.0, 30)
+    publish(4.0 + 1.0e-9, 40)
+    @test collect(stream) == [(3.0, 30), (4.0 + 1.0e-9, 40), (6.0, 6)]
+    @test PSE._model_temporal_sample_value(stream, 7.0, PreviousTimeStep(:seen),
+        7.0, nothing) == 6
 end
 
 @testset "same-target reentry preserves the outer transient singleton and its descendants" begin
@@ -259,6 +280,12 @@ end
 # independently of the transient environment's dynamically selected type.
 @noinline captured_offset(targets) = only(targets).constants.offset
 
+@noinline function captured_metadata(targets)
+    target = only(targets)
+    return (target.compiled, target.environment_bindings,
+        target.temporal_streams, target.output_retention, target.constants)
+end
+
 function transient_lookup_allocations(sink, targets, count)
     return @allocated escape_transient_single_views!(sink, targets, count)
 end
@@ -286,6 +313,10 @@ end
             targets = call_targets(data.context_capture[], name)
             @test transient_lookup_allocations(sink, targets, 1000) == 0
             @test (@inferred captured_offset(targets)) === zero(S)
+            metadata = @inferred captured_metadata(targets)
+            expected = (targets.compiled, targets.environment_bindings,
+                targets.temporal_streams, targets.output_retention, targets.constants)
+            @test all(pair -> first(pair) === last(pair), zip(metadata, expected))
             @test sink[] isa PSE.CallTarget
             @test sink[].environment === trial
             @test sink[].status.seen === S(40)

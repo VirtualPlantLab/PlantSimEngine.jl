@@ -1,5 +1,62 @@
 # Changelog
 
+## Unreleased
+
+### Standalone simulations with JuliaC
+
+`Compilation.prepare(model)` now returns a private `Simulation` at step zero
+from a fresh `CompositeModel`.
+It uses the same scheduler and model equations as `run!`. A fixed scene
+can now contain several plants and organs, varying weather, different
+time steps and calls between models. Choose histories with `outputs` as
+you would for `run!`, then advance with `step!` or `continue!`.
+
+The default `growth=false` fixes the objects and their bindings. Use
+`growth=true` to prepare future organs and calls from the model's existing
+declarations. The [JuliaC guide](docs/src/guides/compile_scenario.md)
+shows both modes, when to supply a future ID type with `object_id_types`,
+and how to change input values at launch.
+
+### Growing plants from an MTG
+
+For an existing tree, `CompositeModel(root; status=status_from_node)`
+calls `status_from_node(node)` once per node to import its initial values.
+When upgrading from v0.15.1, move the scientific values supplied at birth
+into `initial_status`. For example, a leaf that starts with 2.5 g of
+carbon and has a field tag can be created with
+
+```julia
+leaf = add_organ!(parent, model, :/, :Leaf, 2;
+    initial_status=(carbon_biomass=2.5,), attributes=(tag="L3",))
+```
+
+Previously, `add_organ!` also copied MTG attributes and the result of the
+importer's `status(node)` into each newborn's status. Move any initialization
+it performed for newborns to the growth model and remove `use_status_adapter`.
+Replace reads of `leaf.node` with `source_node(model, leaf)`. Inside a
+model kernel, `source_node(context)` gives the current object's node.
+
+### Status identity and independent simulations
+
+After constructing a model, use `model_status(model, id)` to retrieve the
+registered `Status`. It can share references to unchanged values with the
+supplied status, but only the registered container identifies the object
+in `object_id(model, status)`. Preparation now fixes the field order for
+`status[i]` and `Tuple(status)`. Prefer named fields such as `status.area`.
+
+Passing the same mutable `Object` to two live models now raises an
+`ArgumentError`. The second model could previously replace the first
+model's status or change its topology. Create new objects with the same IDs
+for each scenario, or copy their current state with `deepcopy`. You can still
+reuse model definitions and explicitly share references between statuses.
+
+### Advanced compiler API
+
+Pass application specifications to the `CompositeModel` constructor.
+`Advanced.compile_composite_model(model)` and `Advanced.refresh_bindings!(model)`
+now use those specifications exclusively. Construct a new model when changing
+the prepared status schema.
+
 ## v0.15.0
 
 ### Summary
@@ -374,9 +431,9 @@ to migrate mapping code to the newer API.
   `Integrate()` and `Aggregate()` behavior.
 - A dedicated benchmark suite for the multi-rate implementation.
 - A new multi-rate documentation track:
-  [introduction](/Users/rvezy/Documents/dev/PlantSimEngine/docs/src/multirate/introduction.md),
-  [step-by-step tutorial](/Users/rvezy/Documents/dev/PlantSimEngine/docs/src/multirate/multirate_tutorial.md),
-  and [advanced configuration](/Users/rvezy/Documents/dev/PlantSimEngine/docs/src/multirate/advanced_configuration.md).
+  [introduction](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/v0.14.0/docs/src/multirate/introduction.md),
+  [step-by-step tutorial](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/v0.14.0/docs/src/multirate/multirate_tutorial.md),
+  and [advanced configuration](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/v0.14.0/docs/src/multirate/advanced_configuration.md).
 
 ### Changed
 

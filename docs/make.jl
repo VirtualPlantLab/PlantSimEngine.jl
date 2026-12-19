@@ -40,6 +40,7 @@ home = (
     actions=[
         (text="Couple existing models", link="journeys/users/one_object.html", theme="brand"),
         (text="Write a process model", link="journeys/modelers/basic_model.html", theme="alt"),
+        (text="Build an executable", link="guides/compile_scenario.html", theme="alt"),
     ],
     features=[
         (
@@ -136,7 +137,7 @@ makedocs(;
             "Why Julia?" => "introduction/why_julia.md",
             "How multiscale models execute" => "guides/multiscale/concepts.md",
             "Model execution" => "model_execution.md",
-            "Compile a fixed scenario" => "guides/compile_scenario.md",
+            "Compile a scenario" => "guides/compile_scenario.md",
             "Model traits" => "model_traits.md",
             "Graph editor" => "guides/graph_visualizer_editor.md",
             "Environment backend extensions" => "guides/extensions/environment_backends.md",
