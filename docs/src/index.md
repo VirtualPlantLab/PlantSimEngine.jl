@@ -67,14 +67,21 @@ axislegend(ax_response; position=:lt, framevisible=false)
 save("home-model-comparison.svg", comparison_figure)
 ```
 
+# From leaf to plant
+
+You choose a model for each process and set its spatial scale and time step.
+PlantSimEngine runs the models in order and passes results between them.
+For example, a model of daily plant growth can use hourly estimates of
+photosynthesis from each leaf.
+
+For the wild cherry tree below, one model estimates leaf area and a second
+uses it to calculate light absorption. Try swapping either model or replacing
+the leaf area estimate with a measurement.
+
 ```@raw html
 <section class="pse-light-demo cherry" aria-labelledby="cherry-question">
-  <div class="labintro">
-    <div>
-      <h2 id="cherry-question">How much light do the leaves absorb?</h2>
-      <p>Choose a leaf area estimate and a light model. Compare them on the same day in Montpellier, 15 May 2025.</p>
-    </div>
-  </div>
+  <h2 id="cherry-question">How much light do the leaves absorb?</h2>
+  <p>Compare the predictions for the same day in Montpellier, 15 May 2025.</p>
   <div class="cherry-controls">
     <div role="group" aria-label="AMAPSim growth stage">
       <button type="button" aria-pressed="false" data-stage="4">Stage 4</button>
@@ -152,111 +159,7 @@ save("home-model-comparison.svg", comparison_figure)
       <a href="assets/light-credits.txt">Sources, weather and licences</a></p>
   </details>
 </section>
-<details class="pse-crop-lab">
-<summary>Explore a crop over 21 days</summary>
-<section class="pse-light-demo crop" aria-labelledby="light-question" hidden>
-  <div class="labintro">
-    <div>
-      <h2 id="light-question">How much light does a crop absorb?</h2>
-      <p>Pick one model for each process, or select a result in the table to see how it was calculated.</p>
-    </div>
-    <div class="day">
-      <button aria-label="Previous day">‹</button>
-      <label class="date">
-        <output for="light-day"></output>
-        <input id="light-day" type="range" min="0" value="13" aria-label="Day of the example">
-      </label>
-      <button aria-label="Next day">›</button>
-    </div>
-  </div>
-  <div class="experiment">
-    <div class="mode" role="status">Showing results computed in Julia at k = 0.60.</div>
-    <div class="parameter" hidden>
-      <label for="light-k">Light extinction <i>k</i></label>
-      <input id="light-k" type="range" min="0.2" max="1" step="0.01" value="0.6">
-      <output for="light-k">0.60</output>
-      <button type="button" aria-label="Reset light extinction to 0.60">Reset</button>
-    </div>
-  </div>
-  <div class="labcols">
-    <div class="choices" role="group" aria-labelledby="area-choice">
-      <h3 id="area-choice"><span>1</span> Leaf area</h3>
-      <button><span>Thermal time</span><small>Whole canopy · Daily</small></button>
-      <button><span>Sum leaf areas</span><small>Leaves → plants · Daily</small></button>
-      <button><span>Use observations</span><small>Plot · Weekly sample</small></button>
-    </div>
-    <div class="choices" role="group" aria-labelledby="light-choice">
-      <h3 id="light-choice"><span>2</span> Light interception</h3>
-      <button><span>Daily light budget</span><small>Uniform canopy · Daily</small></button>
-      <button><span>Hourly light profile</span><small>Uniform canopy · Hourly</small></button>
-      <button><span>Patchy canopy</span><small>Two patches · Hourly</small></button>
-    </div>
-    <div class="readout">
-      <div class="result-top">
-        <h3>Absorbed <abbr title="Photosynthetically active radiation">PAR</abbr></h3>
-        <span></span>
-      </div>
-      <div class="metric" aria-live="polite" aria-atomic="true">
-        <b></b> <span>mol photons m⁻² d⁻¹</span>
-      </div>
-      <div class="profile"></div>
-      <div class="legend"><span>Incoming</span><span>Absorbed</span><span class="unit"></span></div>
-    </div>
-  </div>
-  <div class="flow" aria-live="polite"><span></span><i>→</i><b></b><i>→</i><span></span></div>
-  <div class="compare">
-    <div>
-      <h3>Nine ways to model the same day</h3>
-      <p>Daily absorbed PAR in mol photons per m² of ground.</p>
-      <table class="matrix" aria-label="Absorbed PAR by model combination">
-        <thead><tr>
-          <th scope="col">Leaf area ↓</th><th scope="col">Daily</th>
-          <th scope="col">Hourly</th><th scope="col">Patchy</th>
-        </tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-    <aside aria-live="polite">
-      <h3></h3><p></p><p></p>
-      <button></button>
-    </aside>
-  </div>
-  <div class="footnote">
-    Leaf masses, survey data and hourly light profiles are illustrative.
-  </div>
-  <details>
-    <summary>See the equations, inputs and assumptions</summary>
-    <p><b>Weather.</b> The daily light budget comes from the bundled weather file.
-      We convert photosynthetically active radiation (PAR) to photons at 4.57 µmol J⁻¹.
-      The hourly profile follows a half-sine from 05:00 to 19:00, normalized to preserve the daily total.</p>
-    <p><b>Leaf area index (LAI).</b> Each choice supplies m² of leaves per m² of ground.
-      The canopy model uses accumulated thermal time through the selected day.
-      Alternatively, sum the areas of three leaves on each of two plants occupying 1 m² of ground.
-      A third option uses a synthetic weekly survey and holds the last observation for seven days.</p>
-    <p><b>Light interception.</b> Beer’s law gives an absorbed fraction of 1 − exp(−k × LAI).
-      A higher extinction coefficient <i>k</i> means more light is absorbed at the same leaf area.
-      Each day we hold LAI constant. The patchy model uses two equal areas with 0.4 and 1.6 times the
-      mean LAI, under the same incident light. We average their absorption and sum the hourly amounts.</p>
-    <p><b>What runs where?</b> This experiment ships with the weather, thermal time and
-      reference simulations from a fixed revision of PlantSimEngine. In browsers with
-      WebAssembly support, the page runs the Julia
-      models for leaf area and light interception at the selected <i>k</i>. If the module
-      cannot load, you can still explore the reference runs at <i>k</i> = 0.60.</p>
-    <p><a href="light_models.jl">Browser models in Julia</a> ·
-      <a href="light_demo.jl">Reference simulations</a> ·
-      <a href="guides/data/forcing_observations.html">Use observations</a> ·
-      <a href="journeys/users/cadences.html">Combine time steps</a></p>
-  </details>
-</section>
-</details>
 ```
-
-# From process models to plant simulations
-
-PlantSimEngine connects and runs models of processes such as light interception,
-photosynthesis and growth. You choose the equations, the objects they apply
-to and how often they run. PlantSimEngine handles the exchange of values,
-execution order and simulation outputs.
 
 ## Which model choices matter?
 

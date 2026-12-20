@@ -1,11 +1,9 @@
 using WasmTarget
-include(joinpath(pkgdir(PlantSimEngine), "docs", "src", "light_models.jl"))
+include(joinpath(@__DIR__, "..", "src", "light_models.jl"))
 
 function compile_light(path)
     entries = [
         (LightModels.thermal_lai, (Float64,), "thermal_lai"),
-        (LightModels.plant_area, (Float64, Float64, Float64), "plant_area"),
-        (LightModels.plot_lai, (Float64, Float64), "plot_lai"),
         (LightModels.absorbed, (Float64, Float64, Float64, Float64), "absorbed"),
     ]
     wasm = WasmTarget.compile_module(entries)

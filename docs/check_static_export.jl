@@ -72,13 +72,12 @@ function finish_static_export(build_dir=joinpath(@__DIR__, "build"))
         end
         styles = "<link rel=\"stylesheet\" href=\"assets/brand.css\">"
         if page_url == "index.html"
-            for asset in ("assets/light-data.js", "assets/light-run.js", "assets/light.wasm",
+            for asset in ("assets/light-demo.css", "assets/light.wasm", "light_models.jl",
                           "assets/light-cherry.json", "assets/light-cherry.mjs", "assets/light-tree.js",
                           "assets/light-worker.js", "assets/light-archimed.wasm", "assets/light-credits.txt")
                 isfile(joinpath(build_dir, asset)) || error("Missing light experiment asset $asset")
             end
             styles *= "<link rel=\"stylesheet\" href=\"assets/light-demo.css\">"
-            extras *= "<script type=\"module\" src=\"assets/light-demo.js\"></script>"
             extras *= "<script type=\"module\" src=\"assets/light-tree.js\"></script>"
         end
         count("<head>", html) == 1 || error("Expected one HTML head in $page")

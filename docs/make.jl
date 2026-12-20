@@ -34,9 +34,8 @@ DocMeta.setdocmeta!(PlantSimEngine, :DocTestSetup, :(using PlantSimEngine, Plant
 home = (
     name="PlantSimEngine.jl",
     text="Build plant and crop models in Julia",
-    tagline="Which processes and scales matter for your predictions? " *
-            "Combine models across space and time, swap equations and use field measurements " *
-            "in place of simulated values.",
+    tagline="Connect models of photosynthesis, growth and water use, from individual leaves " *
+            "to whole crops. Test alternative equations or use field measurements.",
     image="assets/logo.png",
     actions=[
         (text="Run your first simulation", link="journeys/users/one_object.html", theme="brand"),

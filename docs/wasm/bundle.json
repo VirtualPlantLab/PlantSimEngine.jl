@@ -5,11 +5,8 @@
   "binaryen": "0.130.0+0",
   "node": "24.10.0",
   "sha256": {
-    "light.wasm": "0bcc3d0a74a7e40bdbb68c0f47a690babfd582c054d413fb3b95c6f65260a7f9",
-    "light-data.js": "bd05ad81a535f64494b7e0ae50901186f4401c131529fc97ad72e06490dcca51",
-    "light-run.js": "2a23f78898d7d14b3593710690725b330976338411b8351f8e4d52ab42168076",
-    "light_models.jl": "476ae50f86c8b80eb5ad8629a4e57013657fa15a33792f10bbf115ce7cadd61d",
-    "light_demo.jl": "ad6ba2b415e9ce7f01df59b2cbb2a79f0aebc3fe1cd0423cb76dc49014bc09ef",
+    "light.wasm": "333699589ca4a217118a1780fdb8460de1425e31d066a3836bb12495d7c2d4e4",
+    "light_models.jl": "b5d4ba212df12ce83d1a4141e91b4d7ccf403a825c06630ae5825cff859442e1",
     "Project.toml": "656194adc9f10006f9709fb1d163781eefd2419d7e1ba55d43651fa804d35747",
     "Manifest.toml": "f787e012338bb5a7f561d8f6c309f7adc2170039c94eabfc5d5b33dec4639c43"
   }
