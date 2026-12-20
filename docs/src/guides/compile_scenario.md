@@ -10,7 +10,21 @@ source code defines the models and connections. Each executable reads
 its input values at launch, so you can change the number of steps or the
 new leaf's initial width between runs.
 
+| Goal | Start with | Result |
+|:-----|:-----------|:-------|
+| Explore a model in Julia | `run!(model)` | A simulation advanced through the requested steps |
+| Check that the model can be prepared | `Compilation.prepare(model)` | A separate simulation at step zero, ready for `step!` |
+| Distribute an application | `Compilation.compile(...)` | A folder containing the executable and its libraries |
+
+!!! compat "Julia versions for these examples"
+    The interactive comparison below needs Julia 1.11 or later because the
+    example module defines `@main`. To reproduce the Linux executable builds,
+    use Julia 1.13.4, JuliaC 0.3.12 and a C compiler.
+
 ## Compare the two executions in Julia
+
+You can run this comparison in your own Julia project. The call to
+`pkgdir(PlantSimEngine)` locates the example in the installed package.
 
 The repository's `examples/compiled_scenario` app contains two teaching
 models. One reads an increment of `2.5` from its local environment. The
@@ -43,13 +57,21 @@ to inspect it, and `continue!` or `step!` to advance it.
 
 ## Build the example executable
 
-Use Julia 1.13.4 and JuliaC 0.3.12 to reproduce the Linux build. You also
-need a C compiler. Julia 1.13.5 with this version of JuliaC can report an
-unresolved call to `foldl` in `REPL.History.__init__` even for an application
-that only imports `REPL`. This version choice applies to the executable
-build. You can still run PlantSimEngine interactively on Julia 1.13.5.
+Julia 1.13.5 with JuliaC 0.3.12 can report an unresolved call to `foldl`
+in `REPL.History.__init__` even for an application
+that only imports `REPL`. You can still run PlantSimEngine interactively
+on Julia 1.13.5.
 
-From the root of a PlantSimEngine checkout, instantiate the app project once.
+Build from a writable PlantSimEngine checkout. If you installed the package
+with `Pkg.add`, first clone the repository in a separate directory.
+
+```sh
+git clone https://github.com/VirtualPlantLab/PlantSimEngine.jl.git
+cd PlantSimEngine.jl
+```
+
+For a released version, check out the matching release tag. From the
+repository root, instantiate the app project once.
 
 ```sh
 julia --project=examples/compiled_scenario -e 'using Pkg; Pkg.instantiate()'
@@ -62,7 +84,7 @@ With version 1.18.1 on Linux, JuliaC 0.3.12 reports unresolved calls to
 these errors, use the same dependency and compatibility entries in your app.
 
 Use a separate environment for the build tools. From the repository root,
-start Julia and run:
+start a fresh Julia session and run:
 
 ```julia
 using Pkg
@@ -219,7 +241,8 @@ Main.DocsSources.section(
 )
 ```
 
-In the JuliaC build environment from above, build the executable.
+Build the executable from the repository root in the
+[JuliaC build environment](@ref "Build the example executable").
 
 ```julia
 bundle = Compilation.compile(abspath("examples", "compiled_leaf_growth");
@@ -243,7 +266,7 @@ $ ./compiled-leaf-growth/bin/leaf-growth 4 7.25
 The birth day and width are read at launch. The organ scale, port types,
 units and possible call target are known when JuliaC builds the executable.
 
-#### Types available during growth
+## Types available during growth
 
 The preparer uses the ID types of registered objects and IDs named in
 `ModelSpec(...; on=...)`, the declared input and output types, and the possible
@@ -271,6 +294,8 @@ apply to it.
 Once the leaf exists, select it with `One(id=ObjectId((:palm, :Leaf, 1)))`.
 The MTG example above uses integer IDs for both the plant and its leaves, so
 its preparation already knows their type.
+
+### Inputs and distributed outputs
 
 If the declarations leave a port type undetermined, preparation reports the
 application or input involved.
@@ -301,6 +326,8 @@ requires examples of the possible combinations in the initial scene.
 Run the app's JuliaC safe build and compare its trajectories with ordinary
 Julia for the families your application creates.
 
+## Troubleshoot a JuliaC build
+
 For a multi-object app that reads values from other organs, declare what the
 reader needs. For example, `ages=Required(Vector{Real})` with
 `Many(scale=(:Leaf, :Flower), var=:birth, from_status=true)` lets the reader
@@ -315,8 +342,8 @@ When a scenario mixes user-defined object ID types, selection uses
 on your own ID type supplies its label. PlantSimEngine already prepares labels
 for integer IDs, symbols and tuples of these types.
 
-If preparation rejects a model, read the reported application or feature
-and check it against this list. If JuliaC's safe verifier rejects a call,
+If preparation rejects a model, check the declarations for the reported
+application. If JuliaC's safe verifier rejects a call,
 start with the first unresolved call in its error output. Check the types
 of its arguments and look for abstract containers, dynamic method lookup,
 `eval`, or reflection on that path. Keep data parsing and file access in

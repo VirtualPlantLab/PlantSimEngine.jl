@@ -5,6 +5,19 @@ It shows how earlier model mappings, input connections, and output requests
 are written with `CompositeModel` and `Object`. If you are starting a new
 simulation, follow [the first tutorial](journeys/users/one_object.md).
 
+## Upgrading from v0.15.1
+
+If you already use `CompositeModel`, start with these changes.
+
+- [Initialize new organs](@ref "Keep the link to the MTG when the plant grows")
+  with `initial_status`. The MTG import function only runs on the initial tree.
+- [Create separate objects for independent simulations](@ref "Independent scenarios")
+  and use `model_status(model, id)` to retrieve each registered status.
+- For a custom environment backend, [update whole-row sampling](@ref "Sample a complete row with a prepared schema")
+  to accept `EnvironmentAPI.PreparedEnvironmentInputs` in place of `ModelSpec`.
+- If you use the [advanced compiler API](@ref "Advanced compiler API"), pass
+  application specifications to the `CompositeModel` constructor.
+
 ## Refining early CompositeModel/Object code
 
 Some names and defaults changed during development of the CompositeModel/Object

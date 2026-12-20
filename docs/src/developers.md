@@ -100,15 +100,22 @@ a first run has allowed Julia to compile the code.
 
 ## CI workflows
 
-The repository currently relies on these GitHub Actions workflows:
+The repository uses these GitHub Actions workflows.
 
-- `CI.yml` for the main test matrix, docs build, and coverage;
-- `Integration.yml` for downstream checks against packages that depend on
-  PlantSimEngine;
+- `CI.yml` runs the test matrix, coverage checks, documentation build and
+  graph editor tests.
+  To test the [standalone executables](guides/compile_scenario.md), run **CI**
+  manually on the target branch with `juliac_safe` enabled. This separate run
+  builds and tests fixed and growing scenarios on Linux with JuliaC
+  `--trim=safe`. Ordinary pull request runs skip these two jobs.
+- `InteractiveDemo.yml` checks the reviewed WebAssembly files on relevant pull
+  requests. Run **Rebuild interactive demo** manually to compare fresh builds
+  with Julia and download the candidates for review.
+- `Integration.yml` checks downstream packages that depend on PlantSimEngine.
 - `Benchmarks.yml` compares the base and head of each pull request. Open the
   AirspeedVelocity job summary for its time and memory tables. The workflow
   also uploads the PlantBiophysics measurements as a CSV artifact.
-- `register.yml` and `TagBot.yml` for release automation.
+- `register.yml` and `TagBot.yml` automate releases.
 
 If a change affects public APIs or execution behavior, check both `CI` and
 `Integration` before merging. Benchmark results are useful for regressions, but

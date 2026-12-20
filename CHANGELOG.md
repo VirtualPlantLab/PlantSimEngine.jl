@@ -57,6 +57,21 @@ Pass application specifications to the `CompositeModel` constructor.
 now use those specifications exclusively. Construct a new model when changing
 the prepared status schema.
 
+### Calls between models
+
+Use `evaluate_call!` to try a calculation and `accept_call!` to publish the
+accepted result without running the models again. Trials still change live
+statuses. For repeated calls, `with_call_targets` lends the callback a
+reusable vector of targets. See the [manual calls guide](docs/src/guides/multiscale/manual_calls.md).
+
+### Custom environment backends
+
+During simulation, `EnvironmentAPI.sample_environment` now receives
+`EnvironmentAPI.PreparedEnvironmentInputs` as its last argument in place
+of `ModelSpec`. Update whole-row methods for both stored and trial values.
+Backends that only implement scalar `sample` need no changes.
+See the [backend example](docs/src/guides/extensions/environment_backends.md).
+
 ## v0.15.0
 
 ### Summary
