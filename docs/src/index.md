@@ -67,12 +67,12 @@ axislegend(ax_response; position=:lt, framevisible=false)
 save("home-model-comparison.svg", comparison_figure)
 ```
 
-# From leaf to plant
+# Connecting processes across time and space
 
-You choose a model for each process and set its spatial scale and time step.
-PlantSimEngine runs the models in order and passes results between them.
-For example, a model of daily plant growth can use hourly estimates of
-photosynthesis from each leaf.
+PlantSimEngine connects models that run at different time steps and spatial
+scales. For example, a photosynthesis model can estimate carbon gain every
+hour for each leaf. A growth model can then use the daily total across all
+leaves to predict how much the whole plant grows.
 
 For the wild cherry tree below, one model estimates leaf area and a second
 uses it to calculate light absorption. Try swapping either model or replacing
