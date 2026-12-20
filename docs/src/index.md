@@ -68,7 +68,93 @@ save("home-model-comparison.svg", comparison_figure)
 ```
 
 ```@raw html
-<section class="pse-light-demo" aria-labelledby="light-question" hidden>
+<section class="pse-light-demo cherry" aria-labelledby="cherry-question">
+  <div class="labintro">
+    <div>
+      <h2 id="cherry-question">How much light do the leaves absorb?</h2>
+      <p>Choose a leaf area estimate and a light model. Compare them on the same day in Montpellier, 15 May 2025.</p>
+    </div>
+  </div>
+  <div class="cherry-controls">
+    <div role="group" aria-label="AMAPSim growth stage">
+      <button type="button" aria-pressed="false" data-stage="4">Stage 4</button>
+      <button type="button" aria-pressed="true" data-stage="6">Stage 6</button>
+    </div>
+    <label><input type="checkbox" id="cherry-toric" checked> Periodic scene (2 × 2 m)</label>
+    <label><input type="checkbox" id="cherry-wood" checked> Wood casts shadows</label>
+  </div>
+  <div class="cherry-layout">
+    <div class="cherry-tree">
+      <canvas role="img" aria-label="Wild cherry model from AMAPSim"></canvas>
+      <div>
+        <h3>Wild cherry</h3>
+        <div class="tree-count">534 leaves · 3.92 m²</div>
+        <div class="tree-lai">LAI 0.981</div>
+        <small>Drag to rotate. Brighter leaves absorb more light in 3D.</small>
+      </div>
+    </div>
+    <div class="cherry-models">
+      <h3>Seven ways to model the same day</h3>
+      <p>Pick a daily total in mol photons per m² of ground.</p>
+      <table class="matrix" aria-label="Daily absorbed PAR by leaf area source and light model">
+        <thead><tr>
+          <th scope="col">Leaf area ↓</th><th scope="col">Daily Beer</th>
+          <th scope="col">Hourly Beer</th><th scope="col">3D light</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="geometry-note">Only AMAPSim provides the geometry needed for 3D light.</p>
+      <div class="parameter">
+        <label for="cherry-k">Beer’s <i>k</i></label>
+        <input id="cherry-k" type="range" min="0.2" max="1" step="0.01" value="0.6" disabled>
+        <output for="cherry-k">0.60</output>
+      </div>
+    </div>
+    <div class="readout">
+      <h3 class="cherry-choice">AMAPSim × ArchimedLight</h3>
+      <div class="metric" aria-live="polite" aria-atomic="true">
+        <b>11.27</b> <span>mol photons m⁻² d⁻¹</span>
+      </div>
+      <div class="cherry-chart"></div>
+      <div class="cherry-hour">
+        <label for="cherry-hour">Hour (UTC)</label>
+        <input id="cherry-hour" type="range" min="4" max="19" value="11">
+        <output for="cherry-hour">11:30</output>
+      </div>
+      <div class="cherry-flux" aria-live="polite"></div>
+    </div>
+  </div>
+  <div class="mode" role="status">Julia reference · AMAPSim stage 6 · periodic scene with wood</div>
+  <details>
+    <summary>How the tree, weather and light models fit together</summary>
+    <p><b>Leaf area.</b> Leaf area index (LAI) is one-sided leaf area divided by ground area.
+      AMAPSim generated two architectures of the same wild cherry (seed 1). Changing the growth
+      stage keeps the weather fixed. The other rows use illustrative inputs of 575 °C d of thermal
+      time or an observed LAI of 0.70. Neither gives the positions of individual leaves.</p>
+    <p><b>Light.</b> Daily and hourly Beer calculations give the same total at constant LAI and
+      extinction coefficient <i>k</i>. ArchimedLight projects the leaves and wood onto a 10 mm
+      grid for direct sunlight and 16 diffuse sky directions. Leaves absorb 85% of incident PAR.
+      Wood can block light, but only leaf absorption contributes to the total. The model omits
+      multiple scattering and the ground surface. The two halves of the crown contain equal
+      numbers of leaves, to within one leaf, ranked by height.</p>
+    <p><b>Space and time.</b> The periodic scene repeats the tree every 2 m in both directions.
+      Switch it off for an isolated tree. Both calculations divide the tree total by 4 m².
+      We sample photosynthetically active radiation (PAR) at hourly midpoints, in UTC,
+      and convert it to photons at 4.57 µmol J⁻¹. A difference between models alone cannot
+      tell you which one best predicts measured absorption.</p>
+    <p><b>In your browser.</b> WebAssembly runs PlantSimEngine’s models for estimating LAI
+      from thermal time and applying Beer’s law. ArchimedLight calculates radiation on
+      the exported AMAPSim geometries.
+      The page uses Julia reference values when a module is unavailable.</p>
+    <p><a href="light_models.jl">PlantSimEngine kernels</a> ·
+      <a href="https://github.com/VEZY/AMAPSim.jl">AMAPSim</a> ·
+      <a href="https://github.com/VEZY/ArchimedLight.jl">ArchimedLight</a> ·
+      <a href="assets/light-credits.txt">Sources, weather and licences</a></p>
+  </details>
+</section>
+<details class="pse-crop-lab">
+<summary>Explore a crop over 21 days</summary>
+<section class="pse-light-demo crop" aria-labelledby="light-question" hidden>
   <div class="labintro">
     <div>
       <h2 id="light-question">How much light does a crop absorb?</h2>
@@ -162,6 +248,7 @@ save("home-model-comparison.svg", comparison_figure)
       <a href="journeys/users/cadences.html">Combine time steps</a></p>
   </details>
 </section>
+</details>
 ```
 
 # From process models to plant simulations
@@ -173,7 +260,9 @@ execution order and simulation outputs.
 
 ## Which model choices matter?
 
-Two processes with three choices each gave you nine combinations.
+Three ways to estimate leaf area and three ways to calculate light absorption
+give nine possible pairs. Only seven work for the cherry tree because the 3D
+model needs leaf positions as well as leaf area.
 **Now imagine a crop model with 50 processes.** Two hypotheses per process
 already give 2⁵⁰ possible combinations (about 1.13 × 10¹⁵). With three each,
 the count rises to 3⁵⁰ (about 7.18 × 10²³).
@@ -187,7 +276,7 @@ The idea behind **Model Architecture Discovery** is to test which processes,
 equations and scales are worth including for a particular question. In the
 example above, a single daily calculation gives the same total as 24 hourly
 calculations for a uniform canopy. To estimate the midday peak, you need a
-finer time step. To test whether modelling patches improves the prediction,
+finer time step. To test whether modelling individual leaves improves the prediction,
 compare both versions against independent measurements and consider the data
 and computing time each requires.
 

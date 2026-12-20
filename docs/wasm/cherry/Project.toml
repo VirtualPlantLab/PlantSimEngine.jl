@@ -1,0 +1,7 @@
+[deps]
+ArchimedLight = "ca362a0f-208d-4994-8e0e-d922fd0d438a"
+TOML = "fa267f1f-6049-4f14-aa54-33bafae1ed76"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+ArchimedLight = {path = "ArchimedLight"}

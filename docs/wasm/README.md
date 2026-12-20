@@ -1,6 +1,13 @@
 # Rebuild the interactive light demo
 
-The site serves the reviewed files in `docs/src/assets`. The weather inputs,
+The home page opens on the [wild cherry experiment](cherry/README.md).
+It uses two exported AMAPSim architectures, ArchimedLight and the same
+PlantSimEngine kernels as the crop experiment. Run `node docs/wasm/check-cherry.mjs`
+to check all eight scenes and the daily and hourly Beer calculations.
+
+## Check the 21-day crop experiment
+
+The site serves the reviewed files in `docs/src/assets`. The crop weather inputs,
 leaf masses, surveys and Julia reference trajectories live in `light-data.js`.
 The browser runs the leaf area and interception models in `light.wasm` through
 `light-run.js`. Ordinary documentation builds copy these files unchanged.
@@ -13,7 +20,8 @@ energy conservation for the uniform canopy across 81 settings of *k*.
 ## Review a candidate
 
 Run **Rebuild interactive demo** manually in GitHub Actions. The workflow
-uploads a candidate for review. It has read access to the repository.
+uploads separate PlantSimEngine and ArchimedLight candidates for review.
+It has read access to the repository.
 
 For a local rebuild, open Julia 1.12.1 with `docs/wasm` as the active project.
 

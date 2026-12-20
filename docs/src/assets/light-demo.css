@@ -225,3 +225,112 @@
   .pse-light-demo button[aria-pressed=true] { outline: 2px solid Highlight; }
   .pse-light-demo .profile { forced-color-adjust: none; }
 }
+
+/* Keep the tree, model choices and hourly profile together on wide screens. */
+.vp-doc .cherry {
+  --lower: #d59244;
+  .cherry-controls, .cherry-controls label, .cherry-controls div, .cherry-hour:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .cherry-controls {
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    margin-bottom: 16px;
+    font-size: 15px;
+  }
+  .cherry-controls button {
+    padding: 6px 13px;
+    border: 1px solid var(--vp-c-border);
+    border-radius: 20px;
+  }
+  .cherry-controls button[aria-pressed=true] {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: var(--selected);
+    font-weight: 600;
+  }
+  input { accent-color: var(--accent); }
+  input:disabled { cursor: default; opacity: .55; }
+  label, input[type=checkbox] { cursor: pointer; }
+  input[type=checkbox] { appearance: auto; width: 17px; height: 17px; }
+  .cherry-layout {
+    display: grid;
+    grid-template-columns: .76fr 1.24fr 1fr;
+    align-items: center;
+    gap: clamp(16px, 2vw, 30px);
+  }
+  .cherry-layout > * { min-width: 0; }
+  .cherry-tree {
+    background: var(--vp-c-bg-soft);
+    padding: 12px 14px;
+    font-size: 14px;
+    border-radius: 12px;
+  }
+  /* The Bonito theme forces height: auto on static figures. The tree canvas
+     instead derives its drawing buffer from the size of this box. */
+  canvas { display: block; width: 100%; height: var(--tree-height, 226px) !important; cursor: grab; touch-action: pan-y; }
+  canvas:active { cursor: grabbing; }
+  .cherry-tree h3 { margin: 4px 0; }
+  .cherry-tree small, .mode { display: block; font-size: 13px; color: var(--vp-c-text-2); }
+  .cherry-tree small { margin-top: 5px; }
+  .cherry-models .parameter { margin-top: 15px; }
+  .matrix th:first-child { width: 27%; overflow-wrap: anywhere; }
+  .matrix th { font-size: 13px; line-height: 1.25; }
+  .matrix button { min-height: 42px; }
+  .matrix button:disabled { color: var(--vp-c-text-2); background: transparent; opacity: 1; border: 0; }
+  .geometry-note { font-size: 13px; }
+  .readout { display: flex; padding: 16px; font-size: 14px; align-self: stretch; }
+  .cherry-chart small { font-size: 12px; }
+  .cherry-bars { display: flex; gap: 3px; height: 95px; margin-top: 6px; }
+  .cherry-bars span { flex: 1; display: flex; flex-direction: column; justify-content: end; opacity: .47; }
+  .cherry-bars span.active { opacity: 1; background: var(--vp-c-brand-soft); }
+  .cherry-bars i, .layers span::before { background: var(--absorbed); }
+  .cherry-bars i + i, .layers span + span::before { background: var(--lower); }
+  .cherry-axis, .cherry-flux div { display: flex; justify-content: space-between; gap: 4px; }
+  .cherry-axis { font-size: 11px; }
+  .cherry-hour { font-size: 13px; margin: 9px 0; }
+  .cherry-hour input { flex: 1; min-width: 20px; }
+  .cherry-flux { font-size: 13px; line-height: 1.6; }
+  .cherry-flux b { font-weight: 600; }
+  .layers span::before {
+    content: "";
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 5px;
+    border-radius: 2px;
+  }
+  .mode { margin: 14px 0 7px; }
+}
+.vp-doc .pse-crop-lab > summary { cursor: pointer; margin-top: 12px; color: var(--vp-c-brand-1); font-weight: 600; }
+
+@media (max-width: 960px) {
+  .vp-doc .cherry {
+    .cherry-layout { grid-template-columns: .85fr 1.15fr; }
+    .cherry-models { grid-column: 1 / -1; grid-row: 2; }
+    .cherry-models .parameter { max-width: none; }
+    .cherry-tree { text-align: center; }
+  }
+}
+@media (max-width: 600px) {
+  .vp-doc .cherry {
+    .cherry-layout { display: flex; flex-direction: column; align-items: stretch; }
+    .cherry-tree {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      align-items: center;
+      gap: 14px;
+      text-align: left;
+    }
+    .cherry-tree { --tree-height: 186px; }
+    .cherry-controls { font-size: 14px; gap: 4px 14px; }
+    .cherry-controls div { width: 100%; }
+    .cherry-controls button, .cherry-controls label, .matrix button { min-height: 44px; }
+    .matrix th { font-size: 12px; }
+    .cherry-bars { height: 80px; }
+    .readout { order: 1; }
+    .cherry-models { order: 2; }
+  }
+}
