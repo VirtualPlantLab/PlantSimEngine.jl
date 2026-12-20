@@ -236,6 +236,7 @@ canvas.onlostpointercapture = () => { last = null; };
 new ResizeObserver(redraw).observe(canvas);
 start().catch(error => {
   console.warn("Cherry data unavailable.", error);
-  demo.hidden = true;
-  document.querySelector(".pse-crop-lab").open = true;
+  find(".cherry-controls").hidden = true;
+  find(".cherry-layout").hidden = true;
+  find(".mode").textContent = "The tree data could not be loaded. Reload the page to try again.";
 });

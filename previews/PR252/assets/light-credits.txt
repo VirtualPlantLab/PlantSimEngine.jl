@@ -1,4 +1,4 @@
-Wild cherry and crop light experiments
+Wild cherry light experiment
 
 AMAPSim.jl, revision 1d0d9cc60ba85c787a330915eb8a8fa1a1e6e111
 https://github.com/VEZY/AMAPSim.jl/tree/1d0d9cc60ba85c787a330915eb8a8fa1a1e6e111/docs
