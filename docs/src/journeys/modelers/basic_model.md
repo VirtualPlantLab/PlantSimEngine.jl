@@ -11,6 +11,16 @@ We will give that equation a name, declare its variables and units, test it,
 and run it on two plants. Before adding your own model, use
 [New process or new model?](@ref) to choose its process.
 
+Start Julia with your [tutorial project](../../prerequisites/installing_plantsimengine.md)
+active and load the packages.
+
+```@example modeler_basic
+using Dates, Test, PlantSimEngine
+```
+
+To write the model yourself, run each definition below. To use the bundled
+model, skip to [Test one calculation](@ref) and load the example there.
+
 ## Name the process and its model
 
 A **process** identifies the scientific calculation. A **model** implements
@@ -110,16 +120,18 @@ simulation setup below.
 
 ## Test one calculation
 
-These displayed definitions come from the package's executable
-`skills/plantsimengine/assets/minimal-model.jl` example. To load the complete
-example in your session:
+If you wrote the definitions above, skip this block. Otherwise, load the
+complete model from your installed copy of PlantSimEngine.
 
 ```@example modeler_basic
-using Dates, Test, PlantSimEngine
-asset = joinpath(pkgdir(PlantSimEngine), "skills", "plantsimengine", "assets", "minimal-model.jl")
-include(asset)
+include(joinpath(pkgdir(PlantSimEngine), "skills", "plantsimengine",
+                 "assets", "minimal-model.jl"))
 using .MinimalModelExample
+```
 
+Run the same tests for either version of the model.
+
+```@example modeler_basic
 model = RadiationUseEfficiency(1.5f0)
 status = Status(intercepted_par=10.0f0, biomass_increment=0.0f0)
 PlantSimEngine.run!(model, status, NamedTuple(), nothing, nothing)

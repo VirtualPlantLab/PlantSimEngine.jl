@@ -56,8 +56,16 @@ function triangleArea(p, faces, j) {
 }
 
 export function beerResults(models, data, stage, k) {
-  const flux = data.incoming.reduce((a, b) => a + b, 0) / 24;
-  return [models.thermal_lai(575), data.stages[stage].lai, 0.70].map(lai => ({
+  const tree = data.stages[stage];
+  const incoming = data.incoming.reduce((a, b) => a + b, 0);
+  const areas = [models ? models.thermal_lai(575) : data.thermal, tree.lai, 0.70];
+  // Without WebAssembly the slider stays at k = 0.60, the middle three totals.
+  if (!models) return areas.map((lai, i) => {
+    const daily = tree.beer[3 + i];
+    return { lai, daily, hourly: data.incoming.map(x => daily * x / incoming) };
+  });
+  const flux = incoming / 24;
+  return areas.map(lai => ({
     lai,
     daily: models.absorbed(lai, flux, k, 86400),
     hourly: data.incoming.map(value => models.absorbed(lai, value, k, 3600)),

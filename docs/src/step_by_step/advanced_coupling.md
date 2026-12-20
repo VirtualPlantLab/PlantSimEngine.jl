@@ -1,14 +1,4 @@
-# Coupling more complex models
-
-```@setup scene_advanced_coupling
-using PlantSimEngine, PlantMeteo, Dates, DataFrames
-using PlantSimEngine.Examples
-
-meteo_day = read_weather(
-    joinpath(pkgdir(PlantSimEngine), "examples/meteo_day.csv");
-    duration=Dates.Day,
-)
-```
+# Nested calls between models
 
 Usually, coupling means that one model calculates a value and another reads
 it. Sometimes a model must also decide when the other calculation runs. For
@@ -53,6 +43,22 @@ When writing a reusable model, you will not know the names that future
 simulations choose. Its `dep(model)` declaration can instead ask for the
 scientific process it needs. The simulation then connects that request to
 an application.
+
+`Process2Model` uses air temperature, wind speed and relative humidity.
+Load the daily weather file supplied with PlantSimEngine.
+
+```@example scene_advanced_coupling
+using PlantSimEngine, PlantMeteo, Dates, DataFrames
+using PlantSimEngine.Examples
+
+meteo_day = read_weather(
+    joinpath(pkgdir(PlantSimEngine), "examples/meteo_day.csv");
+    duration=Dates.Day,
+)
+nothing # hide
+```
+
+Connect the models and inspect the calls.
 
 ```@example scene_advanced_coupling
 complex_scene = CompositeModel(
@@ -118,59 +124,15 @@ complex_status = final_state(complex_sim)
 )
 ```
 
-## Writing new hard-coupled models
+## Choose what to publish
 
-Inside a model, run all models and objects selected by a named call with:
+The call from process 3 to process 2 also runs process 1. If a parent
+evaluates a trial with `publish=false`, its nested calls cannot publish
+samples independently. Trials still change live values. Use
+[manual calls across objects](../guides/multiscale/manual_calls.md)
+to choose targets and publish an accepted result.
 
-```julia
-targets = run_call!(context, :leaf_energy; publish=true)
-```
-
-The result is a collection of **targets**, each representing a called model
-on one object. To choose individual targets before running them, use
-`call_targets`. This also lets you pass different environmental values to
-each one:
-
-```julia
-targets = call_targets(context, :leaf_energy)
-for (target, leaf_environment) in zip(targets, environments_by_leaf)
-    run_call!(
-        target;
-        sampled_environment=leaf_environment,
-        publish=false,
-    )
-end
-```
-
-If an environment provider supplies values for different positions, you can
-give it a trial state for the whole call. PlantSimEngine then reads the
-appropriate values for each target's location. The following outline shows
-the order; your model must define how to calculate and accept a trial:
-
-```julia
-function PlantSimEngine.run!(model::SceneEnergyBalance, status, environment,
-                             constants, context)
-    trial = trial_environment(model, status)
-    run_call!(context, :leaf_energy; environment=trial, publish=false)
-
-    accepted = accepted_environment(model, status)
-    commit_environment!(context, accepted)
-    run_call!(context, :leaf_energy; publish=true)
-
-    return nothing
-end
-```
-
-`run_call!` defaults to `publish=false`: trial results are not saved as
-accepted samples for output history or time-based connections. Pass a trial
-environment with the `environment` keyword. Once you accept a solution,
-`commit_environment!` writes its environmental values, and a call with
-`publish=true` saves the accepted result. Trial calculations can still change
-the objects' current values, so your algorithm must handle any changes it
-needs to discard.
-
-The MAESPA-style example uses the same approach: a canopy energy-balance
-model calls the leaf energy-balance models and the shared soil model while
-it solves canopy microclimate. Use manual calls for calculations that need
-this control. An ordinary input is enough when a model simply reads
-another model's result.
+To write a model that makes these calls, follow
+[the controller example](../journeys/modelers/hard_dependencies.md).
+The [MAESPA-style example](../journeys/users/maespa_synthesis.md) shows
+how a canopy controller coordinates leaf and soil models.

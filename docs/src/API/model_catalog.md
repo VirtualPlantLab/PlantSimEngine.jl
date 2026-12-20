@@ -60,7 +60,8 @@ architecture.
 AMAPSim is a prototype for building and growing plant architectures. It
 combines models of organ development and branching with PlantSimEngine,
 records the plant structure in an MTG, and uses PlantGeom for 3D geometry.
-It is under development, and its repository is currently private.
+
+[Repository](https://github.com/VEZY/AMAPSim.jl)
 
 ## Find models in your Julia session
 

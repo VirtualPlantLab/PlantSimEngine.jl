@@ -33,12 +33,12 @@ alongside another writer of the same variable can create a writer conflict;
 ## A sequence of observations
 
 For observations that change over time, use a model that reads each
-observation and supplies it as LAI. The small `ObservedLAI` model below only copies the value;
-it performs no fitting, interpolation, or unit conversion. Include it from the
-downloadable source to run the example:
+observation and supplies it as LAI. The [`ObservedLAI` model](observed_lai.jl)
+bundled with PlantSimEngine copies the measured value directly, without
+fitting, interpolation or unit conversion.
 
 ```@example observed_lai
-include("observed_lai.jl")
+include(joinpath(pkgdir(PlantSimEngine), "docs", "src", "guides", "data", "observed_lai.jl"))
 
 observations = DataFrame(
     duration=fill(Day(1), 3),

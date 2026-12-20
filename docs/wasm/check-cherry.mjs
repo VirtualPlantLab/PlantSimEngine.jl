@@ -29,6 +29,13 @@ for (const stage of [4, 6]) {
   assert.equal(tree.beer.length, areas.length * settings.length);
   const rows = settings.flatMap(k => beerResults(instance.exports, data, stage, k));
   assert.equal(rows.length, tree.beer.length);
+  const fallback = beerResults(null, data, stage, 0.6);
+  assert.deepEqual(fallback.map(r => r.lai), areas);
+  fallback.forEach(({ daily, hourly }, i) => {
+    const live = rows[areas.length + i];
+    compare(daily, live.daily, "fallback daily", 1e-10);
+    hourly.forEach((value, h) => compare(value, live.hourly[h], "fallback hourly", 1e-10));
+  });
   rows.forEach(({ lai, daily, hourly }, i) => {
     const label = `Beer stage ${stage} row ${i}`;
     compare(lai, areas[i % areas.length], label + " LAI", 1e-10);

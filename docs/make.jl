@@ -64,6 +64,7 @@ makedocs(;
             "Installation" => "prerequisites/installing_plantsimengine.md",
             "Your first simulation" => "journeys/users/one_object.md",
             "How the pieces fit" => "journeys/users/mental_model.md",
+            "Build an executable with JuliaC" => "guides/compile_scenario.md",
             "Help from an AI coding agent" => "agent_skill.md",
         ],
         "Couple models" => [
@@ -105,8 +106,8 @@ makedocs(;
             "Roots and water" => "tutorials/growing_plant/part2_roots_water.md",
             "Check a growing simulation" => "tutorials/growing_plant/part3_debugging.md",
             "MAESPA-style synthesis" => "journeys/users/maespa_synthesis.md",
-            "Control when other models run" => "guides/multiscale/manual_calls.md",
-            "More about calls between models" => "step_by_step/advanced_coupling.md",
+            "Control calls and publish results" => "guides/multiscale/manual_calls.md",
+            "Nested calls between models" => "step_by_step/advanced_coupling.md",
         ],
         "Check and troubleshoot" => [
             "Common errors" => "troubleshooting/common_errors.md",
@@ -120,7 +121,6 @@ makedocs(;
             "Why Julia?" => "introduction/why_julia.md",
             "How multiscale models execute" => "guides/multiscale/concepts.md",
             "Model execution" => "model_execution.md",
-            "Compile a scenario" => "guides/compile_scenario.md",
             "Model traits" => "model_traits.md",
             "Graph editor" => "guides/graph_visualizer_editor.md",
             "Environment backend extensions" => "guides/extensions/environment_backends.md",

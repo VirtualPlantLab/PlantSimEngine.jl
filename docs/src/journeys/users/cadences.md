@@ -85,6 +85,16 @@ The hourly light model uses the first LAI value until the next daily update.
 If your equation needs a full preceding day, decide what it should do at the
 start, before that history is available.
 
+!!! note "Daily updates with hourly weather"
+    With this vector of hourly records, the degree-day model reads `T` at
+    steps 1 and 25. Here every hour has the same temperature. With varying
+    temperatures, `every=Day(1)` alone does not compute a daily mean.
+    For example, 12 °C followed by 23 hours at 20 °C gives a daily mean
+    of 19.67 °C. Reading only the first hour gives 12 °C.
+    Supply a daily mean for the intended day when the model runs, or
+    [aggregate the hourly inputs](../../guides/time/hourly_daily_weekly.md)
+    and define how to handle the first update.
+
 Check how often each model runs, in seconds (`dt_seconds`) and in base steps
 (`dt_steps`):
 

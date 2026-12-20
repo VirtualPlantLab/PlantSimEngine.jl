@@ -35,6 +35,8 @@ explains the functions and their requirements in detail.
   object by its stable ID, for example `One(id=101)`.
 - Finding objects and their identifiers: `object_id`, `object_ids`, `model_objects`,
   `resolve_object_ids`, `resolve_objects`.
+- Reading one object, its registered status and its source MTG node:
+  `model_object`, `model_status`, `source_node`.
 - Object data: `geometry`, `position`, `bounds`.
 
 ## Execution, lifecycle, and outputs
