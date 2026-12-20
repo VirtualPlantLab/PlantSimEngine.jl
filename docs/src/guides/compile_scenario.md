@@ -219,9 +219,9 @@ An architecture model can keep branch geometry and botanical annotations in
 the MTG. When another model needs a changing quantity, publish it through an
 output on the plant or organ where the consumer reads it.
 
-Instantiate `examples/compiled_leaf_growth` with Julia 1.13.4 and
-MultiScaleTreeGraph 0.16.1 or later in the 0.16 series. In Julia with that
-project active, obtain the reader's history from an ordinary simulation.
+Instantiate `examples/compiled_leaf_growth` with Julia 1.13.4. The example
+accepts MultiScaleTreeGraph 0.17.x or 0.16.x starting at 0.16.1.
+With that project active, obtain the reader's history from an ordinary simulation.
 
 ```julia
 using PSELeafGrowth, PlantSimEngine

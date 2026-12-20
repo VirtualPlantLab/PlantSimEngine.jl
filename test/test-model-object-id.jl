@@ -220,6 +220,28 @@ end
     @test_throws ArgumentError object_id(model, leaf)
 end
 
+@testset "A copied plant grows independently of its source scene" begin
+    scene = Node(MultiScaleTreeGraph.NodeMTG(:/, :Scene, 1, 0))
+    plant = Node(scene, MultiScaleTreeGraph.NodeMTG(:/, :Plant, 1, 1))
+    leaf = Node(plant, MultiScaleTreeGraph.NodeMTG(:+, :Leaf, 1, 2))
+    Node(scene, MultiScaleTreeGraph.NodeMTG(:/, :Plant, 2, 1))
+
+    branch = deepcopy(plant)
+    copied_leaf = only(MultiScaleTreeGraph.children(branch))
+    model = CompositeModel(branch)
+    @test length(model_objects(model)) == 2
+    @test isnothing(model_object(model, branch).parent)
+    @test source_node(model, MultiScaleTreeGraph.node_id(leaf)) === copied_leaf
+    @test_throws ArgumentError object_id(model, leaf)
+
+    # The copied store can reserve different IDs depending on the MTG version.
+    next_id = MultiScaleTreeGraph.new_id(branch)
+    newborn = add_organ!(branch, model, :+, :Leaf, 2; index=2)
+    @test object_id(model, newborn) == ObjectId(next_id)
+    @test MultiScaleTreeGraph.parent(source_node(model, newborn)) === branch
+    @test only(MultiScaleTreeGraph.children(plant)) === leaf
+end
+
 @testset "MTG adapter reserves ids from detached shared-store components" begin
     root = Node(MultiScaleTreeGraph.NodeMTG("/", :Scene, 1, 0))
     plant = Node(root, MultiScaleTreeGraph.NodeMTG("+", :Plant, 1, 1))

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### MultiScaleTreeGraph 0.17
+
+PlantSimEngine supports MultiScaleTreeGraph 0.16 and 0.17. In 0.17,
+`deepcopy(node)` detaches the branch rooted at that node. This can save
+time and memory when copying one plant from a larger scene. To keep the
+plant connected to its surroundings in a copy of the whole scene, use
+`scene, plant = deepcopy((get_root(node), node))`.
+
 ### Collecting sampled outputs
 
 `collect_outputs` now scans each retained series forward for `HoldLast`
