@@ -86,6 +86,15 @@ save("home-model-comparison.svg", comparison_figure)
       <button aria-label="Next day">›</button>
     </div>
   </div>
+  <div class="experiment">
+    <div class="mode" role="status">Showing results computed in Julia at k = 0.60.</div>
+    <div class="parameter" hidden>
+      <label for="light-k">Light extinction <i>k</i></label>
+      <input id="light-k" type="range" min="0.2" max="1" step="0.01" value="0.6">
+      <output for="light-k">0.60</output>
+      <button type="button" aria-label="Reset light extinction to 0.60">Reset</button>
+    </div>
+  </div>
   <div class="labcols">
     <div class="choices" role="group" aria-labelledby="area-choice">
       <h3 id="area-choice"><span>1</span> Leaf area</h3>
@@ -130,7 +139,7 @@ save("home-model-comparison.svg", comparison_figure)
     </aside>
   </div>
   <div class="footnote">
-    PlantSimEngine runs this example when the documentation is built. Leaf masses, survey data and hourly light profiles are illustrative.
+    Leaf masses, survey data and hourly light profiles are illustrative.
   </div>
   <details>
     <summary>See the equations, inputs and assumptions</summary>
@@ -141,10 +150,16 @@ save("home-model-comparison.svg", comparison_figure)
       The canopy model uses accumulated thermal time through the selected day.
       Alternatively, sum the areas of three leaves on each of two plants occupying 1 m² of ground.
       A third option uses a synthetic weekly survey and holds the last observation for seven days.</p>
-    <p><b>Light interception.</b> Beer’s law gives an absorbed fraction of 1 − exp(−0.6 × LAI).
+    <p><b>Light interception.</b> Beer’s law gives an absorbed fraction of 1 − exp(−k × LAI).
+      A higher extinction coefficient <i>k</i> means more light is absorbed at the same leaf area.
       Each day we hold LAI constant. The patchy model uses two equal areas with 0.4 and 1.6 times the
       mean LAI, under the same incident light. We average their absorption and sum the hourly amounts.</p>
-    <p><a href="light_demo.jl">Read the Julia source</a> ·
+    <p><b>What runs where?</b> Julia prepares the weather, thermal time and reference simulations
+      when this site is built. In browsers with WebAssembly support, the page runs the Julia
+      models for leaf area and light interception at the selected <i>k</i>. If the module
+      cannot load, you can still explore the reference runs at <i>k</i> = 0.60.</p>
+    <p><a href="light_models.jl">Browser models in Julia</a> ·
+      <a href="light_demo.jl">Reference simulations</a> ·
       <a href="guides/data/forcing_observations.html">Use observations</a> ·
       <a href="journeys/users/cadences.html">Combine time steps</a></p>
   </details>
@@ -160,10 +175,15 @@ execution order and simulation outputs.
 
 ## Which model choices matter?
 
-With three options for each of two processes, you can compare nine combinations.
-With five such processes, you have 243 candidates before checking their inputs,
-units and time steps. A model that needs soil water, for example, requires a
-source for that extra input.
+Two processes with three choices each gave you nine combinations.
+**Now imagine a crop model with 50 processes.** Two hypotheses per process
+already give 2⁵⁰ possible combinations (about 1.13 × 10¹⁵). With three each,
+the count rises to 3⁵⁰ (about 7.18 × 10²³).
+
+Those counts assume you can choose each model independently. In practice,
+some combinations need extra inputs or different units and time steps.
+A model that responds to soil water, for example, needs a source for that
+information. Which combinations are worth testing for your question?
 
 The idea behind **Model Architecture Discovery** is to test which processes,
 equations and scales are worth including for a particular question. In the

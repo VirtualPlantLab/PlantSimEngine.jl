@@ -72,7 +72,9 @@ function finish_static_export(build_dir=joinpath(@__DIR__, "build"))
         end
         styles = "<link rel=\"stylesheet\" href=\"assets/brand.css\">"
         if page_url == "index.html"
-            isfile(joinpath(build_dir, "light-data.js")) || error("Missing light simulation results")
+            for asset in ("light-data.js", "assets/light-run.js", "assets/light.wasm")
+                isfile(joinpath(build_dir, asset)) || error("Missing light experiment asset $asset")
+            end
             styles *= "<link rel=\"stylesheet\" href=\"assets/light-demo.css\">"
             extras *= "<script type=\"module\" src=\"assets/light-demo.js\"></script>"
         end
