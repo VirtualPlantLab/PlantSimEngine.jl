@@ -39,12 +39,30 @@
     align-items: center;
     gap: 10px;
   }
-  .labintro { justify-content: space-between; margin-bottom: 20px; }
+  .labintro { justify-content: space-between; margin-bottom: 12px; }
   .day { flex: none; justify-content: center; color: var(--accent); }
   .day button { background: var(--selected); border-radius: 50%; width: 34px; height: 34px; font-size: 22px; }
   .day button:enabled:hover { background: var(--vp-c-brand-soft); }
   .date { display: grid; justify-items: center; font-size: 15px; font-weight: 600; }
   input[type=range] { width: 130px; min-height: 24px; cursor: pointer; }
+  .experiment, .parameter:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+  }
+  .experiment {
+    justify-content: space-between;
+    padding: 9px 14px;
+    margin-bottom: 18px;
+    border-radius: 9px;
+    background: var(--vp-c-bg-soft);
+    font-size: 14px;
+  }
+  .parameter { flex: 1 1 340px; max-width: 425px; }
+  .parameter input { flex: 1; min-width: 60px; accent-color: var(--accent); }
+  .parameter output, .parameter button { color: var(--accent); font-weight: 600; }
+  .parameter button { text-decoration: underline; text-underline-offset: 3px; }
 
   /* The two model choices stay side by side even when the plot moves below. */
   .labcols { display: grid; grid-template-columns: 1fr 1fr 1.15fr; gap: clamp(10px, 2vw, 22px); }
@@ -189,6 +207,8 @@
   .VPHero .VPButton { font-size: 13px; padding-inline: 12px; }
   .vp-doc .pse-light-demo {
     .choices h3 { font-size: 14px; }
+    .experiment { padding: 10px; font-size: 13px; }
+    .parameter:not([hidden]) { gap: 8px; }
     .choices h3 span, .choices button::before { display: none; }
     .choices button { min-height: 74px; padding: 7px; font-size: 13px; }
     .choices small { font-size: 12px; }

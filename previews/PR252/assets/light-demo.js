@@ -1,4 +1,3 @@
-// The documentation build runs the models. This module selects and plots their outputs.
 import days from "../light-data.js";
 
 const demo = document.querySelector(".pse-light-demo");
@@ -6,6 +5,9 @@ const find = selector => demo.querySelector(selector);
 const choices = [...demo.querySelectorAll(".choices")].map(group => [...group.querySelectorAll("button")]);
 const [previous, next] = demo.querySelectorAll(".day button");
 const slider = find(".day input");
+const extinction = find("#light-k");
+const parameter = find(".parameter");
+let runLive;
 const matrix = find(".matrix tbody");
 const rowNames = ["Thermal time", "Leaf sum", "Observed LAI"];
 const columnNames = ["Daily", "Hourly", "Patchy"];
@@ -99,7 +101,11 @@ function select(row, col) {
   selectedRow = row;
   selectedColumn = col;
   const index = slider.valueAsNumber;
-  const { incoming, results, areas, thermal, sample_day } = days[index];
+  const day = days[index];
+  const { incoming, thermal, sample_day } = day;
+  const { areas, results } = runLive ? runLive(day, extinction.valueAsNumber) : day;
+  find(".parameter output").value = format(extinction.valueAsNumber);
+  find(".parameter button").disabled = extinction.value === extinction.defaultValue;
   const { lai, sparse, dense, daily, hourly, patchy } = results[row];
   const totals = results.map(r => [r.daily, sum(r.hourly), sum(r.patchy)]);
   const value = totals[row][col];
@@ -141,5 +147,31 @@ slider.max = days.length - 1;
 slider.oninput = () => select(selectedRow, selectedColumn);
 previous.onclick = () => { slider.stepDown(); slider.oninput(); };
 next.onclick = () => { slider.stepUp(); slider.oninput(); };
+extinction.oninput = () => select(selectedRow, selectedColumn);
+find(".parameter button").onclick = () => {
+  extinction.value = extinction.defaultValue;
+  extinction.oninput();
+};
+extinction.value = extinction.defaultValue;
 select(selectedRow, selectedColumn);
 demo.hidden = false;
+
+// Show the Julia reference immediately, including when Wasm is unavailable.
+async function enableLiveModels() {
+  const { simulate, matchesReference } = await import("./light-run.js");
+  const response = await fetch(new URL("./light.wasm", import.meta.url));
+  if (!response.ok) throw new Error(`WebAssembly download failed (${response.status})`);
+  const { instance } = await WebAssembly.instantiate(await response.arrayBuffer());
+  if (!days.every(day => matchesReference(instance.exports, day))) {
+    throw new Error("The browser models differ from the Julia reference.");
+  }
+  runLive = (day, k) => simulate(instance.exports, day, k);
+  select(selectedRow, selectedColumn);
+  parameter.hidden = false;
+  find(".mode").textContent = "You’re running PlantSimEngine models in your browser with WebAssembly.";
+}
+
+enableLiveModels().catch(error => {
+  runLive = undefined;
+  console.warn("Using the reference light simulations.", error);
+});
