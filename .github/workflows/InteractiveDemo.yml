@@ -1,0 +1,62 @@
+name: Rebuild interactive demo
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/InteractiveDemo.yml
+      - docs/wasm/**
+      - docs/check_static_export.jl
+      - docs/src/index.md
+      - docs/src/assets/light*
+      - docs/src/light_*.jl
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check reviewed demo
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.10.0"
+      - run: node docs/wasm/check.mjs
+
+  rebuild:
+    name: Compare a new candidate with Julia
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.10.0"
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1.12.1"
+      - name: Run the pinned Julia models and compile the browser module
+        shell: julia --project=docs/wasm --startup-file=no --color=yes {0}
+        run: |
+          using Pkg
+          project = joinpath(pwd(), "docs", "wasm")
+          Pkg.is_manifest_current(project) === true || error("Update the demo manifest")
+          Pkg.instantiate()
+          include(joinpath(project, "rebuild.jl"))
+          rebuild_demo(joinpath(ENV["RUNNER_TEMP"], "interactive-demo"))
+      - name: Verify the candidate against the new Julia reference
+        run: node docs/wasm/check.mjs "$RUNNER_TEMP/interactive-demo"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: interactive-demo-${{ github.sha }}
+          path: ${{ runner.temp }}/interactive-demo
+          if-no-files-found: error

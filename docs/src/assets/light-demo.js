@@ -1,4 +1,4 @@
-import days from "../light-data.js";
+import days from "./light-data.js";
 
 const demo = document.querySelector(".pse-light-demo");
 const find = selector => demo.querySelector(selector);

@@ -1,9 +1,5 @@
-# In Julia 1.12 with the docs/wasm project instantiated, rebuild a candidate
-# outside the source tree with compile_light(joinpath(tempdir(), "light.wasm")).
-# After building the docs, run node docs/wasm/check.mjs <candidate> before
-# replacing docs/src/assets/light.wasm. The site itself needs no Julia server.
 using WasmTarget
-include(joinpath(@__DIR__, "..", "src", "light_models.jl"))
+include(joinpath(pkgdir(PlantSimEngine), "docs", "src", "light_models.jl"))
 
 function compile_light(path)
     entries = [

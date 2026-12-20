@@ -26,9 +26,6 @@ tt_cu = canopy_out[canopy_out.variable .== :TT_cu, :value]
 seconds_per_day = Dates.value.(Second.(meteo_day[:duration]))
 absorbed_par_day = appfd .* seconds_per_day ./ 1e6
 
-include("light_demo.jl")
-LightDemo.write_data(meteo_day, tt_cu, lai, absorbed_par_day)
-
 canopy_figure = Figure(size=(720, 490), fontsize=16)
 ax_lai = Axis(canopy_figure[1, 1], ylabel="LAI (m² m⁻²)")
 lines!(ax_lai, tt_cu, lai, color="#156f64", linewidth=2.5)
@@ -154,8 +151,9 @@ save("home-model-comparison.svg", comparison_figure)
       A higher extinction coefficient <i>k</i> means more light is absorbed at the same leaf area.
       Each day we hold LAI constant. The patchy model uses two equal areas with 0.4 and 1.6 times the
       mean LAI, under the same incident light. We average their absorption and sum the hourly amounts.</p>
-    <p><b>What runs where?</b> Julia prepares the weather, thermal time and reference simulations
-      when this site is built. In browsers with WebAssembly support, the page runs the Julia
+    <p><b>What runs where?</b> This experiment ships with the weather, thermal time and
+      reference simulations from a fixed revision of PlantSimEngine. In browsers with
+      WebAssembly support, the page runs the Julia
       models for leaf area and light interception at the selected <i>k</i>. If the module
       cannot load, you can still explore the reference runs at <i>k</i> = 0.60.</p>
     <p><a href="light_models.jl">Browser models in Julia</a> ·
