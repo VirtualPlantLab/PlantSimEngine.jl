@@ -1,0 +1,138 @@
+name: Rebuild interactive demo
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/InteractiveDemo.yml
+      - docs/wasm/**
+      - docs/check_static_export.jl
+      - docs/src/index.md
+      - docs/src/assets/light*
+      - docs/src/light_*.jl
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check reviewed demo
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.10.0"
+      - run: |
+          sha256sum --check docs/wasm/cherry/SHA256SUMS
+          node docs/wasm/check.mjs
+          node docs/wasm/check-cherry.mjs
+
+  rebuild:
+    name: Compare a new candidate with Julia
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.10.0"
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1.12.1"
+      - name: Run the pinned Julia models and compile the browser module
+        shell: julia --project=docs/wasm --startup-file=no --color=yes {0}
+        run: |
+          using Pkg
+          project = joinpath(pwd(), "docs", "wasm")
+          Pkg.is_manifest_current(project) === true || error("Update the demo manifest")
+          Pkg.instantiate()
+          include(joinpath(project, "rebuild.jl"))
+          rebuild_demo(joinpath(ENV["RUNNER_TEMP"], "interactive-demo"))
+      - name: Verify the candidate against Julia and the frozen cherry scenarios
+        run: |
+          node docs/wasm/check.mjs "$RUNNER_TEMP/interactive-demo"
+          node docs/wasm/check-cherry.mjs docs/src/assets/light-archimed.wasm "" \
+            "$RUNNER_TEMP/interactive-demo/light.wasm" > "$RUNNER_TEMP/interactive-demo/cherry-report.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: interactive-demo-${{ github.sha }}
+          path: ${{ runner.temp }}/interactive-demo
+          if-no-files-found: error
+
+  rebuild-cherry:
+    name: Compare ArchimedLight with native Julia on the cherry trees
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      JULIA_PKG_PRECOMPILE_AUTO: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.10.0"
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1.13.1"
+      # Use the compiler revision recorded by the upstream binary. The
+      # reference uses the run_light revision that qualified the scenes.
+      - uses: actions/checkout@v7
+        with:
+          repository: VEZY/ArchimedLight.jl
+          ref: 5c05b18fbc4433d23ca388a742e50eb7840050c1
+          path: light-source
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: VEZY/ArchimedLight.jl
+          ref: e013a0b2feddbedb48c5149a53542839af72aad7
+          path: docs/wasm/cherry/ArchimedLight
+          persist-credentials: false
+      - name: Prepare the same geometry and weather as the browser
+        run: |
+          sha256sum --check docs/wasm/cherry/SHA256SUMS
+          cp docs/wasm/cherry/Manifest-light.toml light-source/docs/live_wheat/Manifest.toml
+          node docs/wasm/cherry/prepare.mjs "$RUNNER_TEMP/scenes"
+          mkdir "$RUNNER_TEMP/cherry"
+      - name: Compile the radiation kernel
+        shell: julia --project=light-source/docs/live_wheat --startup-file=no {0}
+        run: |
+          import Pkg
+          @assert Pkg.is_manifest_current(dirname(Base.active_project()))
+          Pkg.instantiate()
+          include(joinpath(pwd(), "docs", "wasm", "cherry", "compile.jl"))
+          cp(browser_module_path, joinpath(ENV["RUNNER_TEMP"], "cherry", "light-archimed.wasm"))
+      - name: Calculate eight fresh Julia trajectories
+        shell: julia --project=docs/wasm/cherry --startup-file=no {0}
+        run: |
+          import Pkg
+          @assert Pkg.is_manifest_current(dirname(Base.active_project()))
+          Pkg.instantiate()
+          include(joinpath(pwd(), "docs", "wasm", "cherry", "reference.jl"))
+          tmp = ENV["RUNNER_TEMP"]
+          CherryReference.generate(joinpath(tmp, "scenes"), joinpath(tmp, "cherry", "native"))
+      - name: Verify the rebuilt module and collect the review files
+        run: |
+          out="$RUNNER_TEMP/cherry"
+          node docs/wasm/check-cherry.mjs "$out/light-archimed.wasm" "$out/native" > "$out/report.json"
+          cp docs/src/assets/{light-cherry.json,light-cherry.mjs,light-credits.txt} "$out/"
+          cp docs/wasm/cherry/{Project.toml,Manifest-light.toml,Manifest-v1.13.toml} "$out/"
+          git -C light-source rev-parse HEAD > "$out/compiler-revision.txt"
+          git -C docs/wasm/cherry/ArchimedLight rev-parse HEAD > "$out/reference-revision.txt"
+          cd "$out"
+          sha256sum light-* *.toml *-revision.txt report.json native/*.json > candidate.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cherry-${{ github.sha }}
+          path: ${{ runner.temp }}/cherry
+          if-no-files-found: error

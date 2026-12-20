@@ -1,0 +1,5 @@
+526696e186b6ca411e30fec0e99497fb57ddbd3b2bd88a3c0c6202f493d5768c  docs/src/assets/light-cherry.json
+2bfd7f3c01818e3f60c2c6f9fc6cae3e0a223a90cb1cce294c012a70a854fcd4  docs/src/assets/light-archimed.wasm
+0512799560874e462364b87f49484c7ef17adab5ca22dbd29a5e2c1af88b0e9b  docs/wasm/cherry/Project.toml
+77ed0b47b701822c7dbb0cc8c39d8642a0c324a1bc0eb87389211eab267c369b  docs/wasm/cherry/Manifest-v1.13.toml
+4da8a52c4ebf54204725327de951a912dfea8be41e86aeca5c3fd6f2bf738a23  docs/wasm/cherry/Manifest-light.toml

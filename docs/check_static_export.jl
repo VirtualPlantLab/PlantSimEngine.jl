@@ -70,9 +70,19 @@ function finish_static_export(build_dir=joinpath(@__DIR__, "build"))
         if page_url in ("index.html", "agent_skill.html")
             extras *= "<script defer src=\"assets/connect-agent.js\"></script>"
         end
+        styles = "<link rel=\"stylesheet\" href=\"assets/brand.css\">"
+        if page_url == "index.html"
+            for asset in ("assets/light-demo.css", "assets/light.wasm", "light_models.jl",
+                          "assets/light-cherry.json", "assets/light-cherry.mjs", "assets/light-tree.js",
+                          "assets/light-worker.js", "assets/light-archimed.wasm", "assets/light-credits.txt")
+                isfile(joinpath(build_dir, asset)) || error("Missing light experiment asset $asset")
+            end
+            styles *= "<link rel=\"stylesheet\" href=\"assets/light-demo.css\">"
+            extras *= "<script type=\"module\" src=\"assets/light-tree.js\"></script>"
+        end
         count("<head>", html) == 1 || error("Expected one HTML head in $page")
         html = replace(html, "<head>" => "<head>" * extras; count=1)
-        html = replace(html, "</body>" => "<link rel=\"stylesheet\" href=\"assets/brand.css\"></body>"; count=1)
+        html = replace(html, "</body>" => styles * "</body>"; count=1)
         write(path, html)
     end
     check_static_export(build_dir; pages)

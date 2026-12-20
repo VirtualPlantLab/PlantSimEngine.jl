@@ -67,24 +67,140 @@ axislegend(ax_response; position=:lt, framevisible=false)
 save("home-model-comparison.svg", comparison_figure)
 ```
 
-# From process models to plant simulations
+# Connecting processes across time and space
 
-PlantSimEngine connects and runs models of plant processes such as light
-interception, photosynthesis and growth. You choose the equations, using
-[existing model packages](#Scientific-models-and-further-reading) or writing
-your own. PlantSimEngine manages their
-connections, execution order, time steps and simulation outputs in Julia.
+PlantSimEngine connects models that run at different time steps and spatial
+scales. For example, a photosynthesis model can estimate carbon gain every
+hour for each leaf. A growth model can then use the daily total across all
+leaves to predict how much the whole plant grows.
 
-You can represent a whole crop canopy, individual plants, or their organs.
-**You choose the level of detail; 3D geometry is optional.** Small, testable
-models and clear reports on their connections also support
-[AI-assisted model development](agent_skill.md).
+For the wild cherry tree below, one model estimates leaf area and a second
+uses it to calculate light absorption. Try swapping either model or replacing
+the leaf area estimate with a measurement.
 
-For scientific equations, explore packages such as
-[PlantBiophysics.jl](https://github.com/VEZY/PlantBiophysics.jl), for plant
-biophysical processes, and [XPalm](https://github.com/PalmStudio/XPalm.jl), for
-oil-palm growth. Their documentation describes the models, assumptions and
-supported package versions.
+```@raw html
+<section class="pse-light-demo cherry" aria-labelledby="cherry-question">
+  <h2 id="cherry-question">How much light do the leaves absorb?</h2>
+  <p>Compare the predictions for the same day in Montpellier, 15 May 2025.</p>
+  <div class="cherry-controls">
+    <div role="group" aria-label="AMAPSim growth stage">
+      <button type="button" aria-pressed="false" data-stage="4">Stage 4</button>
+      <button type="button" aria-pressed="true" data-stage="6">Stage 6</button>
+    </div>
+    <label><input type="checkbox" id="cherry-toric" checked> Periodic scene (2 × 2 m)</label>
+    <label><input type="checkbox" id="cherry-wood" checked> Wood casts shadows</label>
+  </div>
+  <div class="cherry-layout">
+    <div class="cherry-tree">
+      <canvas role="img" aria-label="Wild cherry model from AMAPSim"></canvas>
+      <div>
+        <h3>Wild cherry</h3>
+        <div class="tree-count">534 leaves · 3.92 m²</div>
+        <div class="tree-lai">LAI 0.981</div>
+        <small>Drag to rotate. Brighter leaves absorb more light in 3D.</small>
+      </div>
+    </div>
+    <div class="cherry-models">
+      <h3>Seven ways to model the same day</h3>
+      <p>Pick a daily total in mol photons per m² of ground.</p>
+      <table class="matrix" aria-label="Daily absorbed PAR by leaf area source and light model">
+        <thead><tr>
+          <th scope="col">Leaf area ↓</th><th scope="col">Daily Beer</th>
+          <th scope="col">Hourly Beer</th><th scope="col">3D light</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+      <p class="geometry-note">Only AMAPSim provides the geometry needed for 3D light.</p>
+      <div class="parameter">
+        <label for="cherry-k">Beer’s <i>k</i></label>
+        <input id="cherry-k" type="range" min="0.2" max="1" step="0.01" value="0.6" disabled>
+        <output for="cherry-k">0.60</output>
+      </div>
+    </div>
+    <div class="readout">
+      <h3 class="cherry-choice">AMAPSim × ArchimedLight</h3>
+      <div class="metric" aria-live="polite" aria-atomic="true">
+        <b>11.27</b> <span>mol photons m⁻² d⁻¹</span>
+      </div>
+      <div class="cherry-chart"></div>
+      <div class="cherry-hour">
+        <label for="cherry-hour">Hour (UTC)</label>
+        <input id="cherry-hour" type="range" min="4" max="19" value="11">
+        <output for="cherry-hour">11:30</output>
+      </div>
+      <div class="cherry-flux" aria-live="polite"></div>
+    </div>
+  </div>
+  <div class="mode" role="status">Julia reference · AMAPSim stage 6 · periodic scene with wood</div>
+  <details>
+    <summary>How the tree, weather and light models fit together</summary>
+    <p><b>Leaf area.</b> Leaf area index (LAI) is one-sided leaf area divided by ground area.
+      AMAPSim generated two architectures of the same wild cherry (seed 1). Changing the growth
+      stage keeps the weather fixed. The other rows use illustrative inputs of 575 °C d of thermal
+      time or an observed LAI of 0.70. Neither gives the positions of individual leaves.</p>
+    <p><b>Light.</b> Daily and hourly Beer calculations give the same total at constant LAI and
+      extinction coefficient <i>k</i>. ArchimedLight projects the leaves and wood onto a 10 mm
+      grid for direct sunlight and 16 diffuse sky directions. Leaves absorb 85% of incident PAR.
+      Wood can block light, but only leaf absorption contributes to the total. The model omits
+      multiple scattering and the ground surface. The two halves of the crown contain equal
+      numbers of leaves, to within one leaf, ranked by height.</p>
+    <p><b>Space and time.</b> The periodic scene repeats the tree every 2 m in both directions.
+      Switch it off for an isolated tree. Both calculations divide the tree total by 4 m².
+      We sample photosynthetically active radiation (PAR) at hourly midpoints, in UTC,
+      and convert it to photons at 4.57 µmol J⁻¹. A difference between models alone cannot
+      tell you which one best predicts measured absorption.</p>
+    <p><b>In your browser.</b> WebAssembly runs PlantSimEngine’s models for estimating LAI
+      from thermal time and applying Beer’s law. ArchimedLight calculates radiation on
+      the exported AMAPSim geometries.
+      The page uses Julia reference values when a module is unavailable.</p>
+    <p><a href="light_models.jl">PlantSimEngine kernels</a> ·
+      <a href="https://github.com/VEZY/AMAPSim.jl">AMAPSim</a> ·
+      <a href="https://github.com/VEZY/ArchimedLight.jl">ArchimedLight</a> ·
+      <a href="assets/light-credits.txt">Sources, weather and licences</a></p>
+  </details>
+</section>
+```
+
+## Which model choices matter?
+
+Three ways to estimate leaf area and three ways to calculate light absorption
+give nine possible pairs. Only seven work for the cherry tree because the 3D
+model needs leaf positions as well as leaf area.
+**Now imagine a crop model with 50 processes.** Two hypotheses per process
+already give 2⁵⁰ possible combinations (about 1.13 × 10¹⁵). With three each,
+the count rises to 3⁵⁰ (about 7.18 × 10²³).
+
+Those counts assume you can choose each model independently. In practice,
+some combinations need extra inputs or different units and time steps.
+A model that responds to soil water, for example, needs a source for that
+information. Which combinations are worth testing for your question?
+
+The idea behind **Model Architecture Discovery** is to test which processes,
+equations and scales are worth including for a particular question. In the
+example above, a single daily calculation gives the same total as 24 hourly
+calculations for a uniform canopy. To estimate the midday peak, you need a
+finer time step. To test whether modelling individual leaves improves the prediction,
+compare both versions against independent measurements and consider the data
+and computing time each requires.
+
+## Explore three modelling approaches
+
+```@raw html
+<div class="VPFeatures">
+  <a class="VPFeature" href="journeys/users/one_object.html">
+    <div class="title">Crop and canopy models</div>
+    <div class="details">Connect phenology, canopy development and resource capture without representing every organ.</div>
+  </a>
+  <a class="VPFeature" href="journeys/users/one_plant.html">
+    <div class="title">Functional–structural models</div>
+    <div class="details">Apply processes to individual organs and connect their exchanges as plants grow.</div>
+  </a>
+  <a class="VPFeature" href="journeys/users/maespa_synthesis.html">
+    <div class="title">Plant–environment interactions</div>
+    <div class="details">Combine leaf, canopy and soil processes with different time steps and shared resources.</div>
+  </a>
+</div>
+```
 
 ## Bridging the gap between crop and functional–structural modelling
 
@@ -95,13 +211,13 @@ whole, describe individual organs, or include their positions in 3D. Reuse
 the shared models and adapt the processes and connections that depend on
 that detail.
 
-XPalm illustrates this approach: its core growth and development models can
+In XPalm, the same core growth and development models can
 run with or without a 3D representation of the palm. This provides a
 foundation for investigating questions about spatial differences in light
 or local carbon allocation, by adding the appropriate models while
 retaining the shared core.
 
-## See what you can build
+## A canopy over a season and a plant in 3D
 
 These examples illustrate two levels of detail: a whole crop canopy and a
 plant described by individual organs.
@@ -121,15 +237,15 @@ plant described by individual organs.
 
 For plant–environment interactions, the
 [MAESPA-style example](journeys/users/maespa_synthesis.md) combines two species,
-leaf exchanges, soil water and daily growth. It is an advanced teaching
-example of coupling these processes, rather than a validated reproduction of
-MAESPA.
+leaf exchanges, soil water and daily carbon allocation. This teaching example
+illustrates how the processes interact. It has not been validated against MAESPA.
 
 ## Compare a different hypothesis
 
 What happens if carbon gain stops increasing in proportion to absorbed light?
 Here, the same small simulation is run with a linear response and then a
-saturating response. Only the carbon-gain model changes. Both models simulate the same process, so we can just replace one by another, and PlantSimEngine handles the rest: **how, where and when the model is called**, relative to other models, objects (organs/plants/scene), and simulation rate.
+saturating response. Only the carbon-gain model changes. Both equations have
+compatible inputs and outputs, so the rest of the simulation can stay the same.
 
 ![Two teaching models predict different carbon gains from the same absorbed light: a linear response and a saturating response.](home-model-comparison.svg)
 
@@ -160,33 +276,12 @@ alternatives and check whether their inputs require different connections.
   models run on many organs.
   [Read about the design and performance of PlantSimEngine](introduction/why_plantsimengine.md).
 
-## Work with an AI coding agent
+## Compile and share your simulation
 
-```@example
-Main.DocsSources.connect_agent() # hide
-```
-
-Copy the setup prompt and paste it into your coding agent to get started.
-
-An **AI coding agent** is software that can read and edit code and run tests
-with your development tools. With a recent frontier coding or reasoning model,
-access to Julia, and the relevant papers and data, you can ask it to implement
-scientific models, couple components, investigate unexpected results, or
-prepare a calibration and independent evaluation.
-
-> Compare my radiation-use efficiency model with the FvCB, Medlyn, and
-> Monteith components from PlantBiophysics using [scenario and input data].
-> Explain the required changes in inputs, units, and timing, then compare
-> their predictions against [independent observations]. Keep any additional
-> scientific assumptions explicit.
-
-Install the versioned [AI agent skill](agent_skill.md) to provide the
-PlantSimEngine API, scientific contracts, diagnostics, and executable examples.
-The guide includes concise prompts for paper implementation, coupling,
-debugging, observation forcing, calibration, and evaluation. Describe the
-result you want and supply its evidence; the agent can choose its approach.
-You remain responsible for the scientific question and the interpretation
-of the results.
+Explore a model interactively in Julia, then use the same equations to build
+a standalone executable. See how a [growing plant](guides/compile_scenario.md)
+creates its first leaf and passes the new width to another process. The
+application reads input values at launch.
 
 ## Choose your starting point
 
@@ -249,6 +344,34 @@ names. The result table contains their outputs over time. The
 [step-by-step tutorial](journeys/users/one_object.md) explains these connections
 and shows how to continue a simulation; the
 [plotting guide](guides/data/outputs_plotting.md) explains how to display results.
+
+## Work with an AI coding agent
+
+```@example
+Main.DocsSources.connect_agent() # hide
+```
+
+Copy the setup prompt and paste it into your coding agent to get started.
+
+An **AI coding agent** is software that can read and edit code and run tests
+with your development tools. With a recent frontier coding or reasoning model,
+access to Julia, and the relevant papers and data, you can ask it to implement
+scientific models, couple components, investigate unexpected results, or
+prepare a calibration and independent evaluation.
+
+> Compare my radiation-use efficiency model with the FvCB, Medlyn, and
+> Monteith components from PlantBiophysics using [scenario and input data].
+> Explain the required changes in inputs, units, and timing, then compare
+> their predictions against [independent observations]. Keep any additional
+> scientific assumptions explicit.
+
+Install the versioned [AI agent skill](agent_skill.md) to provide the
+PlantSimEngine API, scientific contracts, diagnostics, and executable examples.
+The guide includes concise prompts for paper implementation, coupling,
+debugging, observation forcing, calibration, and evaluation. Describe the
+result you want and supply its evidence; the agent can choose its approach.
+You remain responsible for the scientific question and the interpretation
+of the results.
 
 ## Scientific models and further reading
 
