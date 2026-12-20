@@ -71,10 +71,7 @@ function render() {
   const tree = data.stages[stage];
   const live = cache.get(key());
   const light = live || tree[mode()];
-  const incoming = sum(data.incoming);
-  // Fixed k = 0.60 reference when WebAssembly is unavailable.
-  const beer = models ? beerResults(models, data, stage, k.valueAsNumber) :
-    tree.beer.slice(3, 6).map(daily => ({ daily, hourly: data.incoming.map(x => daily * x / incoming) }));
+  const beer = beerResults(models, data, stage, k.valueAsNumber);
   const totals = beer.map(b => [b.daily, sum(b.hourly)]);
   totals[1].push(light.total);
   cells.forEach((line, i) => line.forEach((button, j) => {
@@ -86,6 +83,8 @@ function render() {
   }));
   find(".cherry-choice").textContent = labels[row] + " × " + methods[col];
   find(".metric b").textContent = format(totals[row][col]);
+  const laiLabel = col === 2 ? "3D tree LAI" : "LAI used by Beer";
+  find(".lai-used").textContent = laiLabel + " = " + beer[row].lai.toFixed(3);
   find(".parameter output").value = format(k.valueAsNumber);
   k.disabled = !models || col === 2;
   showProfile(col === 2 ? light.flux : beer[row].hourly.map(x => x / hourToMol), light);
@@ -116,7 +115,7 @@ function setStage(n) {
     button.setAttribute("aria-pressed", Number(button.dataset.stage) === stage);
   }
   find(".tree-count").textContent = `${mesh.leaves.length} leaves · ${format(mesh.lai * mesh.ground_area)} m²`;
-  find(".tree-lai").textContent = "LAI " + mesh.lai.toFixed(3);
+  find(".tree-lai").textContent = "AMAPSim LAI " + mesh.lai.toFixed(3);
   canvas.setAttribute("aria-label", `Wild cherry at stage ${stage} with ${mesh.leaves.length} leaves`);
   updateScene();
 }

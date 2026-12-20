@@ -96,7 +96,7 @@ the leaf area estimate with a measurement.
       <div>
         <h3>Wild cherry</h3>
         <div class="tree-count">534 leaves · 3.92 m²</div>
-        <div class="tree-lai">LAI 0.981</div>
+        <div class="tree-lai">AMAPSim LAI 0.981</div>
         <small>Drag to rotate. Brighter leaves absorb more light in 3D.</small>
       </div>
     </div>
@@ -110,7 +110,7 @@ the leaf area estimate with a measurement.
         </tr></thead>
         <tbody></tbody>
       </table>
-      <p class="geometry-note">Only AMAPSim provides the geometry needed for 3D light.</p>
+      <p class="geometry-note">Only AMAPSim provides the geometry needed for 3D light. The observed LAI is illustrative.</p>
       <div class="parameter">
         <label for="cherry-k">Beer’s <i>k</i></label>
         <input id="cherry-k" type="range" min="0.2" max="1" step="0.01" value="0.6" disabled>
@@ -122,6 +122,7 @@ the leaf area estimate with a measurement.
       <div class="metric" aria-live="polite" aria-atomic="true">
         <b>11.27</b> <span>mol photons m⁻² d⁻¹</span>
       </div>
+      <span class="lai-used">3D tree LAI = 0.981</span>
       <div class="cherry-chart"></div>
       <div class="cherry-hour">
         <label for="cherry-hour">Hour (UTC)</label>
@@ -139,8 +140,10 @@ the leaf area estimate with a measurement.
       stage keeps the weather fixed. The other rows use illustrative inputs of 575 °C d of thermal
       time or an observed LAI of 0.70. Neither gives the positions of individual leaves.</p>
     <p><b>Light.</b> Daily and hourly Beer calculations give the same total at constant LAI and
-      extinction coefficient <i>k</i>. ArchimedLight projects the leaves and wood onto a 10 mm
-      grid for direct sunlight and 16 diffuse sky directions. Leaves absorb 85% of incident PAR.
+      extinction coefficient <i>k</i>. Beer treats all intercepted light as absorbed.
+      ArchimedLight projects leaves and wood onto a 10 mm grid for direct sunlight
+      and 16 diffuse sky directions. Here leaves absorb 85% of the PAR that reaches them.
+      Both geometry and optical assumptions affect the comparison.
       Wood can block light, but only leaf absorption contributes to the total. The model omits
       multiple scattering and the ground surface. The two halves of the crown contain equal
       numbers of leaves, to within one leaf, ranked by height.</p>
@@ -283,67 +286,38 @@ a standalone executable. See how a [growing plant](guides/compile_scenario.md)
 creates its first leaf and passes the new width to another process. The
 application reads input values at launch.
 
-## Choose your starting point
+## Reproduce one result in Julia
 
-| Your next step | What you will do |
-|:--|:--|
-| [Couple existing models](journeys/users/one_object.md) | Start with three teaching models, supply weather, run a simulation and read its results. |
-| [Write a process model](journeys/modelers/basic_model.md) | Implement an equation, declare its inputs and outputs, test it and use it in a simulation. |
-| [Build an executable with JuliaC](guides/compile_scenario.md) | Run a fixed scene or a growing plant with the same model equations you use in Julia. Change input values at launch and compare the results with `run!`. |
-| [Understand how the pieces fit together](journeys/users/mental_model.md) | Learn how objects, models and their connections form a simulation. |
+Choose **Thermal time × Daily Beer** in the table above and set *k* to 0.60.
+The example uses 575 °C d of accumulated thermal time and a daily mean
+photosynthetically active radiation (PAR) of 143.414 W per m² of ground.
+`ToyLAIModel` estimates leaf area index and `Beer` uses that estimate to
+calculate absorbed light.
 
-The examples introduce Julia as it is needed. If you are new to the language,
-start with [installation](prerequisites/installing_plantsimengine.md) and
-[Julia basics](prerequisites/julia_basics.md).
+After [installing PlantSimEngine](prerequisites/installing_plantsimengine.md),
+run this example in your Julia project.
 
-## A small simulation in Julia
-
-The canopy example above connects three existing models: temperature drives
-thermal time, thermal time drives LAI, and LAI and radiation determine absorbed
-photosynthetically active radiation (PAR).
-
-First follow the [installation instructions](prerequisites/installing_plantsimengine.md)
-to get the package version used by this manual and the tutorial dependencies.
-
-Read the weather supplied with PlantSimEngine. This file stores daily radiation
-totals in MJ m⁻² d⁻¹; the three conversions below give the mean fluxes in
-W m⁻² required by the light-interception model.
-
-```@example home
-using PlantSimEngine, PlantMeteo, Dates, DataFrames
+```@example home_cherry
+using PlantSimEngine, Dates
 using PlantSimEngine.Examples
 
-meteo_day = read_weather(
-    joinpath(pkgdir(PlantSimEngine), "examples/meteo_day.csv"),
-    :Ri_SW_f => (x -> x .* 1e6 ./ 86_400) => :Ri_SW_f,
-    :Ri_PAR_f => (x -> x .* 1e6 ./ 86_400) => :Ri_PAR_f,
-    :Ri_NIR_f => (x -> x .* 1e6 ./ 86_400) => :Ri_NIR_f;
-    duration=Dates.Day,
+canopy = CompositeModel(ToyLAIModel(), Beer(0.6);
+    status=(TT_cu=575.0,),
+    environment=(Ri_PAR_f=143.414, duration=Day(1)),
 )
-nothing # hide
+state = final_state(run!(canopy))
+daily = state.aPPFD * 86_400 / 1e6
+@assert round(daily; digits=2) == 23.94 # hide
+(LAI=round(state.LAI; digits=3), mol_per_m2_ground=round(daily; digits=2))
 ```
 
-Choose the models and run the full weather year:
-
-```@example home
-model = CompositeModel(
-    ToyDegreeDaysCumulModel(),
-    ToyLAIModel(),
-    Beer(0.6);
-    environment=meteo_day,
-)
-
-simulation = run!(model; steps=length(meteo_day), outputs=:all)
-results = collect_outputs(simulation; sink=DataFrame)
-nothing # hide
-```
-
-The thermal-time model supplies the LAI model, which supplies the light
-model. PlantSimEngine connects them using their matching input and output
-names. The result table contains their outputs over time. The
-[step-by-step tutorial](journeys/users/one_object.md) explains these connections
-and shows how to continue a simulation; the
-[plotting guide](guides/data/outputs_plotting.md) explains how to display results.
+The conversion multiplies the mean absorbed flux in µmol m⁻² s⁻¹ by the
+seconds in a day and divides by one million to get moles. To see how
+PlantSimEngine connects the two models, read
+[how the pieces fit together](journeys/users/mental_model.md).
+The [canopy tutorial](journeys/users/one_object.md) adds daily weather and
+tracks the results over time. If you are new to Julia, start with
+[Julia basics](prerequisites/julia_basics.md).
 
 ## Work with an AI coding agent
 
