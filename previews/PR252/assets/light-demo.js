@@ -1,6 +1,6 @@
-import days from "../light-data.js";
+import days from "./light-data.js";
 
-const demo = document.querySelector(".pse-light-demo");
+const demo = document.querySelector(".pse-light-demo.crop");
 const find = selector => demo.querySelector(selector);
 const choices = [...demo.querySelectorAll(".choices")].map(group => [...group.querySelectorAll("button")]);
 const [previous, next] = demo.querySelectorAll(".day button");
