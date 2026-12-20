@@ -1,26 +1,38 @@
 # Installing PlantSimEngine
 
-!!! compat "Use the package version described by this manual"
-    These development pages use the `CompositeModel` API introduced in v0.15.0.
-
-Install Julia from the
-[official download page](https://julialang.org/downloads/), create a project
-environment (a folder that records the packages used for this simulation), open julia from this repository, and install the tutorial packages:
+[Install Julia](https://julialang.org/downloads/) and start it in the folder
+where you keep your projects. At the Julia prompt (the **REPL**), create a
+separate environment for your simulation and install the released packages.
 
 ```julia
 using Pkg
-Pkg.activate(".")
-Pkg.add(["PlantMeteo", "DataFrames", "CairoMakie", "PlantSimEngine"])
+Pkg.activate("my_simulation")
+Pkg.add(["PlantSimEngine", "PlantMeteo", "DataFrames", "CairoMakie"])
 ```
 
 PlantMeteo supplies weather data, DataFrames organizes the results, and
-CairoMakie draws the tutorial figures. Run these commands at Julia's
-interactive prompt, also called the **REPL**;
-`my_simulation` is the project directory created relative to your current
-working directory. In a later session, run `Pkg.activate(".")`
-from the same location before using the project again.
+CairoMakie draws the tutorial figures. Julia records your dependencies in
+`my_simulation/Project.toml` and their exact versions in `my_simulation/Manifest.toml`.
+Keep both files with your simulation.
 
-Julia makes reproducibility seemless: whenever you add a new package, it records the package versions you're using in two files called `Project.toml` and `Manifest.toml`.
+To reopen the project, start Julia in the same parent folder and run
+`using Pkg` followed by `Pkg.activate("my_simulation")`. You only need to
+install the packages once.
+
+Projects that still use the mapping API from v0.14 can follow the
+[v0.14.1 manual](https://VirtualPlantLab.github.io/PlantSimEngine.jl/v0.14.1/).
+
+!!! note "Development documentation and pull request previews"
+    To follow the development manual, use a separate project in a fresh
+    Julia session. For a pull request preview, replace `"main"` with the
+    branch name or commit hash of that pull request.
+
+    ```julia
+    using Pkg
+    Pkg.activate("my_simulation_dev")
+    Pkg.add(url="https://github.com/VirtualPlantLab/PlantSimEngine.jl", rev="main")
+    Pkg.add(["PlantMeteo", "DataFrames", "CairoMakie"])
+    ```
 
 ## First Simulation
 
