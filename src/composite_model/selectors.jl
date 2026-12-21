@@ -104,9 +104,23 @@ function _maybe_symbol_collection(value)
     return _maybe_symbol(value)
 end
 
+# Capture membership at declaration time, independently of caller mutations.
+# The list length is data, including in the prepared status manifest.
+struct _SelectorIds{I<:ObjectId} <: AbstractVector{I}
+    ids::Vector{I}
+end
+Base.IndexStyle(::Type{<:_SelectorIds}) = IndexLinear()
+Base.size(ids::_SelectorIds) = size(ids.ids)
+Base.@propagate_inbounds Base.getindex(ids::_SelectorIds, i::Int) = ids.ids[i]
+
+_normalize_object_id_criterion(ids::_SelectorIds) = ids
 function _normalize_object_id_criterion(value)
     isnothing(value) && return nothing
-    value isa Union{Tuple,AbstractVector} && return Tuple(ObjectId(id) for id in value)
+    if value isa Union{Tuple,AbstractVector}
+        ids = [ObjectId(id) for id in value]
+        # An empty collection with an abstract input type can infer Any.
+        return _SelectorIds(ids isa Vector{<:ObjectId} ? ids : collect(ObjectId, ids))
+    end
     return ObjectId(value)
 end
 
@@ -139,7 +153,7 @@ end
 
 function _object_matches_selector_value(object_value, requested)
     isnothing(requested) && return true
-    requested isa Tuple && return object_value in requested
+    requested isa Union{Tuple,_SelectorIds} && return object_value in requested
     return object_value == requested
 end
 
@@ -181,6 +195,12 @@ One(args...; kwargs...) = One(_normalize_selector_criteria(args; kwargs...))
 OptionalOne(args...; kwargs...) = OptionalOne(_normalize_selector_criteria(args; kwargs...))
 Many(args...; kwargs...) = Many(_normalize_selector_criteria(args; kwargs...))
 
+# Separate declarations of the same selection must share binding cache keys.
+const _Multiplicity = Union{One,OptionalOne,Many}
+Base.isequal(a::T, b::T) where {T<:_Multiplicity} = isequal(a.criteria, b.criteria)
+Base.:(==)(a::T, b::T) where {T<:_Multiplicity} = isequal(a, b)
+Base.hash(s::_Multiplicity, h::UInt) = hash(s.criteria, hash(typeof(s), h))
+
 criteria(selector::AbstractObjectMultiplicity) = selector.criteria
 multiplicity(::One) = :one
 multiplicity(::OptionalOne) = :optional_one
@@ -204,6 +224,12 @@ struct CompiledSelectorMatcher{S,R,SC,K,SP,I}
     species::SP
     id::I
     defaults_to_context::Bool
+end
+
+function _same_target_matcher(a::CompiledSelectorMatcher, b::CompiledSelectorMatcher)
+    return typeof(a) === typeof(b) && a.scope === b.scope && a.relation === b.relation &&
+        a.scale === b.scale && a.kind === b.kind && a.species === b.species &&
+        isequal(a.id, b.id) && a.defaults_to_context === b.defaults_to_context
 end
 
 function _selector_semantic_fields(selector::AbstractObjectMultiplicity)
@@ -961,7 +987,7 @@ function _smallest_indexed_candidates(model::CompositeModel; scale=nothing, kind
         end
     end
     if !isnothing(id)
-        requested_ids = id isa Tuple ? id : (id,)
+        requested_ids = _selector_candidate_values(id)
         if isnothing(smallest) || length(requested_ids) < smallest.estimate
             smallest = (ids=requested_ids, estimate=length(requested_ids))
         end

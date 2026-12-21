@@ -652,3 +652,21 @@ end
         @test only(cache) !== third_ids
     end
 end
+
+@testset "Fixed plans reuse their types when ID groups change size" begin
+    function fixed_group(ids)
+        leaves = [Object(id; scale=:Leaf) for id in ids]
+        model = CompositeModel(leaves..., Object(:excluded; scale=:Leaf);
+            applications=(ModelSpec(AdaptiveOptional(); name=:observe,
+                on=Many(scale=:Leaf, id=ids)),))
+        sim = PlantSimEngine.Compilation.prepare(model; growth=false, outputs=:none)
+        continue!(sim; steps=1)
+        @test all(id -> model_status(sim, id).observed == 7.0, ids)
+        @test !hasproperty(model_status(sim, :excluded), :observed)
+        return sim
+    end
+    single = fixed_group([:leaf_1])
+    several = fixed_group([:leaf_1, :leaf_2, :leaf_3])
+    @test typeof(single.model) === typeof(several.model)
+    @test typeof(single) === typeof(several)
+end
