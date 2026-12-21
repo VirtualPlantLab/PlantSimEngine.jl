@@ -100,6 +100,10 @@ validation error before the step starts and retry.
 - Preparation reuses application declarations and groups targets with the
   same execution types. After growth, the engine refreshes affected bindings
   while retaining unaffected targets and references.
+- Fixed simulations can reuse compiled code across different group sizes in
+  `One`, `OptionalOne` and `Many` when the ID, model and status types stay the
+  same. Selectors copy the supplied IDs. The `object_address` diagnostic
+  still returns a tuple for an ID list.
 - `collect_outputs` scans each retained series forward for `HoldLast`
   requests. Row order is preserved when organs leave and re-enter a selection.
 - Output histories now include newly created manual-call targets and track

@@ -39,7 +39,7 @@ function _with_growth_object_ids(model, added_id_types)
     for recipe in _authored_application_recipes(_scenario_preparation(model))
         ids = recipe.target_matcher.id
         isnothing(ids) && continue
-        for id in (ids isa Tuple ? ids : (ids,))
+        for id in _selector_candidate_values(ids)
             push!(types, typeof(id))
         end
     end

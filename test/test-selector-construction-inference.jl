@@ -1,4 +1,5 @@
 using PlantSimEngine
+using PlantSimEngine.Diagnostics: object_address
 using Test
 
 @testset "Concrete selector declarations for native entry closure" begin
@@ -44,4 +45,28 @@ end
     end
     @test_throws "No model object with id" PlantSimEngine._dependency_object_ids(
         model, crowns, crown_matcher, ObjectId(:absent))
+end
+
+@testset "ID membership is data in prepared selectors" begin
+    ids = [:east, :west]
+    selected = @inferred Many(id=ids)
+    @test typeof(selected) === typeof(Many(id=Symbol[]))
+    @test isempty(object_address(Many(id=Any[])).id)
+    ids[1] = :south
+    @test object_address(selected).id == (ObjectId(:east), ObjectId(:west))
+    @test typeof(selected) === typeof(Many(id=[:east]))
+    @test typeof(selected) === typeof(Many(id=(:east, :west, :south)))
+    @test selected == Many(id=("east", :west))
+    @test Dict(selected => true)[Many(id=[:east, :west])]
+    @test selected != Many(id=[:west, :east])
+    @test selected != One(id=[:east, :west])
+    @test object_address(One(id=ObjectId((1, :leaf)))).id == ObjectId((1, :leaf))
+    scene = CompositeModel(Object(:east), Object(:west), Object(:south))
+    @test resolve_object_ids(scene, selected) == ObjectId.([:east, :west])
+    @test resolve_object_ids(scene, Many(id=Symbol[])) == ObjectId[]
+    @test resolve_object_ids(scene, Many(id=[:east, :east])) == [ObjectId(:east)]
+    @test resolve_object_ids(scene, One(id=[:east])) == [ObjectId(:east)]
+    @test resolve_object_ids(scene, OptionalOne(id=[:missing])) == ObjectId[]
+    @test PlantSimEngine._selector_labels_may_overlap(selected, Many(id=[:west]))
+    @test !PlantSimEngine._selector_labels_may_overlap(selected, Many(id=[:south]))
 end

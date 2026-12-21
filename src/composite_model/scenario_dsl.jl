@@ -42,7 +42,7 @@ function ObjectAddress(selector::AbstractObjectMultiplicity)
         kind,
         species,
         scale,
-        id,
+        id isa _SelectorIds ? Tuple(id) : id,
         process,
         application,
         var,
