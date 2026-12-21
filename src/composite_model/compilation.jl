@@ -499,7 +499,7 @@ function _freeze_selector_candidate_index(index::SelectorCandidateIndex)
     )
 end
 
-_selector_candidate_values(value) = value isa Tuple ? value : (value,)
+_selector_candidate_values(value) = value isa Union{Tuple,_SelectorIds} ? value : (value,)
 
 function _selector_scope_anchor(
     model::CompositeModel,
@@ -8481,7 +8481,7 @@ function _is_distributed_input_writer(distributed_outputs::CompiledDistributedOu
 end
 
 _selector_constraint_values(value) =
-    isnothing(value) ? () : value isa Tuple ? value : (value,)
+    isnothing(value) ? () : _selector_candidate_values(value)
 
 # Scenario plans can disprove overlap only when immutable fixed-label domains
 # are disjoint. Scope, topology, relations, and object membership may change at

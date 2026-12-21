@@ -138,7 +138,7 @@ function _prospective_model_id_pairs(application, domain)
     pairs = Tuple{DataType,DataType}[]
     ids = application.target_matcher.id
     if !isnothing(ids)
-        for id in (ids isa Tuple ? ids : (ids,))
+        for id in _selector_candidate_values(ids)
             id isa domain || continue
             push!(pairs, (typeof(_application_model(application, id)), typeof(id)))
         end
@@ -198,7 +198,7 @@ function _prospective_lagged_source(simulation, application, plan, T)
         mandatory |= any(sources) do id
             owner = by_id[id]
             plan.source_var in _model_canonical_output_names(owner) &&
-                owner.target_matcher == application.target_matcher
+                _same_target_matcher(owner.target_matcher, application.target_matcher)
         end
     end
     mandatory || _prospective_batch_error(application,

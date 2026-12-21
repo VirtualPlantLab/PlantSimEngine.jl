@@ -58,6 +58,12 @@ supplied status, but only the registered container identifies the object
 in `object_id(model, status)`. Preparation now fixes the field order for
 `status[i]` and `Tuple(status)`. Prefer named fields such as `status.area`.
 
+Explicit ID lists in `One`, `OptionalOne` and `Many` now keep their length
+out of the selector type. Fixed simulations can reuse compiled code across
+different group sizes when the application and status types stay the same.
+Selectors snapshot the supplied IDs. The diagnostic `object_address` still
+returns a tuple for an ID list.
+
 Passing the same mutable `Object` to two live models now raises an
 `ArgumentError`. The second model could previously replace the first
 model's status or change its topology. Create new objects with the same IDs

@@ -696,7 +696,7 @@ end
 
 function _model_graph_selector_id_value(value)
     isnothing(value) && return nothing
-    value isa Tuple && return [_model_graph_object_id_value(id) for id in value]
+    value isa Union{Tuple,_SelectorIds} && return [_model_graph_object_id_value(id) for id in value]
     return _model_graph_object_id_value(value)
 end
 
