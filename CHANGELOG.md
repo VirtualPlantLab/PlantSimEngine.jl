@@ -2,14 +2,6 @@
 
 ## Unreleased
 
-### Object selection
-
-Explicit ID lists in `One`, `OptionalOne` and `Many` now keep their length
-out of the selector type. Fixed simulations can reuse compiled code across
-different group sizes when the application and status types stay the same.
-Selectors snapshot the supplied IDs. The diagnostic `object_address` still
-returns a tuple for an ID list.
-
 ### Growing plants from an MTG
 
 When upgrading from v0.15.1, move the scientific values supplied at birth
@@ -36,6 +28,12 @@ shows a plant starting without leaves and explains when to supply a future
 object ID type.
 
 ### Independent simulations
+
+Explicit ID lists in `One`, `OptionalOne` and `Many` now keep their length
+out of the selector type. Fixed simulations can reuse compiled code across
+different group sizes when the application and status types stay the same.
+Selectors snapshot the supplied IDs. The diagnostic `object_address` still
+returns a tuple for an ID list.
 
 Passing the same mutable `Object` to two live models now raises an
 `ArgumentError`. The second model could previously replace the first
