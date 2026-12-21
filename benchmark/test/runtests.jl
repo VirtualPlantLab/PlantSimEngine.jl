@@ -1133,11 +1133,19 @@ if benchmark_test_enabled("XPalm reference oracle smoke")
             merge(expected, (lai=historical_summary.final_lai,)), expected,
         )
 
+        # A newer checkout can retain earlier scientific references.
+        mktempdir() do root
+            for baseline in ("v0.7.0", "v0.7.0-lifecycle-dev", "v0.7.0-catchup-dev")
+                mkpath(joinpath(root, "test", "references", "regression", baseline))
+                @test _xpalm_reference_baseline(root) == baseline
+            end
+        end
+
         mktempdir() do fixture_root
             mkpath(joinpath(fixture_root, "0-data"))
             cp(joinpath(xpalm_root, "0-data", "meteo.csv"),
                 joinpath(fixture_root, "0-data", "meteo.csv"))
-            for baseline in ("v0.7.0", "v0.7.0-catchup-dev")
+            for baseline in unique(("v0.7.0", XPALM_REFERENCE_BASELINE))
                 relative = joinpath("test", "references", "regression", baseline)
                 isdir(joinpath(xpalm_root, relative)) || continue
                 mkpath(joinpath(fixture_root, relative))
@@ -1152,8 +1160,8 @@ if benchmark_test_enabled("XPalm reference oracle smoke")
             @test historical.current_step == expected.current_step == 4160
             @test_throws ErrorException xpalm_reference_full_cycle_expected_state(;
                 xpalm_root=fixture_root, baseline="unreviewed")
-            candidate_dir = joinpath(fixture_root, "test", "references", "regression", "v0.7.0-catchup-dev")
-            if isdir(candidate_dir)
+            candidate_dir = joinpath(fixture_root, reference_relpath)
+            if XPALM_REFERENCE_BASELINE != "v0.7.0"
                 @test !xpalm_reference_state_matches(historical, expected)
                 # Simulate an older checkout containing only the published data.
                 inactive = joinpath(fixture_root, "inactive-reference")

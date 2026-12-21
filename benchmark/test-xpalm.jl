@@ -7,12 +7,14 @@ using SHA
 using TOML
 using XPalm
 
-# This versioned reference was introduced with standard bunch-growth recovery
-# in XPalm 4f825f7. Older checkouts retain the published reference unchanged.
+# Some XPalm development checkouts carry more than one historical reference.
+# Prefer the latest reviewed scientific change present in this checkout.
 function _xpalm_reference_baseline(xpalm_root)
-    candidate = "v0.7.0-catchup-dev"
-    return isdir(joinpath(xpalm_root, "test", "references", "regression", candidate)) ?
-           candidate : "v0.7.0"
+    for candidate in ("v0.7.0-catchup-dev", "v0.7.0-lifecycle-dev")
+        isdir(joinpath(xpalm_root, "test", "references", "regression", candidate)) &&
+            return candidate
+    end
+    return "v0.7.0"
 end
 
 function _xpalm_reference_identity(baseline)
@@ -25,6 +27,17 @@ function _xpalm_reference_identity(baseline)
                 "trajectory_checkpoints.csv" => "5b4b6cdd2bddcf63393810a5bfb825c8081b221517ad8f97decfb3a8edad0b95",
                 "harvest_events.csv" => "c887048a8530f5c7834964ace71e2660b8b1a189b275787172da348116522b77",
                 "summary.csv" => "ea1d0e929b13f379e9924f35d058bd7f895695268004b6603ec1101255df50e0",
+            ),
+        )
+    elseif baseline == "v0.7.0-lifecycle-dev"
+        return (
+            source_commit="af45322f7ca15ac8fa5b960ece8df25741124653",
+            scientific_change="reproductive-lifecycle-and-rooted-recharge",
+            predecessor="v0.7.0",
+            csv_sha256=(
+                "trajectory_checkpoints.csv" => "96d059e2b282597195e27a9ff54ae1cf9fd42d617b29d1da9488d952e8e2cb45",
+                "harvest_events.csv" => "3470b5d9df2a1cf13fedfc7284a06eba5642895648cb929be36287caec490a23",
+                "summary.csv" => "5db0313932cb50e3835e5cabe25118b8cd874a03368bbc44b4d6daf152fed6bb",
             ),
         )
     elseif baseline == "v0.7.0-catchup-dev"
