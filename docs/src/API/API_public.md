@@ -315,8 +315,8 @@ Use the `Diagnostics` namespace instead of inspecting internals:
   `Diagnostics.has_reference_carrier`
 - `Diagnostics.object_address`
 
-See [Migrating To The CompositeModel/Object API](../migration_composite_model.md) for
-translations from removed APIs.
+See [Upgrade PlantSimEngine](../migration_composite_model.md) for changes
+since v0.15.1 and replacements for older APIs.
 
 ### Model authoring and scenario validation
 

@@ -1,22 +1,49 @@
-# Migrating To The CompositeModel/Object API
+# Upgrade PlantSimEngine
 
-Use this page when updating code written for an older PlantSimEngine API.
-It shows how earlier model mappings, input connections, and output requests
-are written with `CompositeModel` and `Object`. If you are starting a new
-simulation, follow [the first tutorial](journeys/users/one_object.md).
+If you already use `CompositeModel`, start with the v0.16 changes below.
+For older code that uses `ModelMapping` or `MultiScaleModel`, start with
+the [migration table](@ref "Migration Table"). For a new simulation,
+follow [the first tutorial](journeys/users/one_object.md).
 
 ## Upgrading from v0.15.1
 
-If you already use `CompositeModel`, start with these changes.
+Keep your model equations and the usual `run!(model; ...)` call.
+In your project's `[compat]` section,
+`PlantSimEngine = "0.15"` excludes v0.16. Use `"0.16"` when you migrate,
+or `"0.15, 0.16"` if you have tested your package on both versions.
+
+Check the parts of your model that use the following features.
 
 - [Initialize new organs](@ref "Keep the link to the MTG when the plant grows")
   with `initial_status`. The MTG import function only runs on the initial tree.
+  Remove `use_status_adapter`. Replace `leaf.node` on a newborn status with
+  `source_node(model, leaf)`. Inside a kernel, use `source_node(context)`
+  for the current object.
+- Check that values supplied to `add_organ!` or `register_object!` fit the
+  fields and types prepared for that object after conversion. Declare the
+  inputs and outputs of models that will run on future organs. Keep field
+  notes and geometry in MTG attributes.
 - [Create separate objects for independent simulations](@ref "Independent scenarios")
   and use `model_status(model, id)` to retrieve each registered status.
+  Use this status for `object_id(model, status)`. Prefer `status.area` over
+  positional access because preparation fixes the field order.
+- Rebuild `ModelSpec` if you change the default connections returned by
+  `dep(model)`. The specification reads them once at construction.
 - For a custom environment backend, [update whole-row sampling](@ref "Sample a complete row with a prepared schema")
-  to accept `EnvironmentAPI.PreparedEnvironmentInputs` in place of `ModelSpec`.
+  to accept `EnvironmentAPI.PreparedEnvironmentInputs` in place of `ModelSpec`
+  for stored and trial values. Scheduled models receive a floating-point
+  step index. In `sample` methods, accept `time::Real` or leave the argument
+  untyped if you previously required an integer.
 - If you use the [advanced compiler API](@ref "Advanced compiler API"), pass
-  application specifications to the `CompositeModel` constructor.
+  application specifications to the `CompositeModel` constructor and call
+  `Advanced.compile_composite_model(model)` or `Advanced.refresh_bindings!(model)`
+  without a separate list of specifications.
+
+If a model throws during a step, start a new simulation from a valid initial
+state. The failed step may already have changed values or published outputs.
+`current_step(sim)` reports the last completed step, and `step!` and
+`continue!` reject further execution. You can still correct a validation
+error caught before the step starts and retry on the same simulation.
 
 ## Refining early CompositeModel/Object code
 
