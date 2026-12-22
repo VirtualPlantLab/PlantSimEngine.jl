@@ -34,12 +34,13 @@ DocMeta.setdocmeta!(PlantSimEngine, :DocTestSetup, :(using PlantSimEngine, Plant
 home = (
     name="PlantSimEngine.jl",
     text="Build plant and crop models in Julia",
-    tagline="Connect models of photosynthesis, growth and water use, from individual leaves " *
-            "to whole crops. Test alternative equations or use field measurements.",
+    tagline="Connect photosynthesis, growth and water use from leaf to crop. " *
+            "Run CPU and GPU models in the same simulation.",
     image="assets/logo.png",
     actions=[
         (text="Run your first simulation", link="journeys/users/one_object.html", theme="brand"),
         (text="Write a process model", link="journeys/modelers/basic_model.html", theme="alt"),
+        (text="Try the GPU example", link="guides/modelers/batch_execution.html", theme="alt"),
         (text="Build an executable", link="guides/compile_scenario.html", theme="alt"),
     ],
 )
