@@ -155,9 +155,15 @@ enclosing evaluation as [`record_trial!`](@ref).
 function record_trials!(paths::AbstractVector)
     frame = _active_call_evaluation()
     for path in paths
-        foreach(path) do trial
-            _record_call_execution!(trial.owner.call_context_cache, frame)
-        end
+        _record_trial_path!(path, frame)
     end
     return nothing
+end
+
+# Preserve the concrete owner type at each depth. Iterating over a tuple
+# of different child types introduces dynamic dispatch for every leaf.
+@inline _record_trial_path!(::Tuple{}, frame) = nothing
+@inline function _record_trial_path!(path::Tuple, frame)
+    _record_call_execution!(first(path).owner.call_context_cache, frame)
+    return _record_trial_path!(Base.tail(path), frame)
 end
