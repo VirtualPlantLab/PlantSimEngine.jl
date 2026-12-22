@@ -180,6 +180,17 @@ and transfer only changed parameters. Without an update function, changes
 to the batch trigger a fresh allocation. A refresh without reliable target
 information also starts fresh. Unaffected applications keep their caches.
 
+The first flower on a plant may start an output history of its own. If all
+new histories belong to newly registered organs and the existing histories
+are unchanged, the leaf batches keep their workspaces. A new reader of
+past leaf values can require a wider refresh, as can a change in the length
+of an existing history.
+
+For a scheduled batch with shared weather, the engine prepares the inputs
+of every target before the first write. It then exposes the rows through
+an indexed view, so the weather and constants are stored once per batch.
+Spatial samplers can still supply a different weather row for each leaf.
+
 ## Compile the same model for a device
 
 Try one row from the cacao example on the CPU first. The first argument to

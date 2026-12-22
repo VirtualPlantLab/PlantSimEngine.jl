@@ -8,6 +8,10 @@ PSE.@process "batch_plant_total" verbose=false
 
 const Trace = Vector{Tuple{Symbol,Vector{Union{Symbol,Int}}}}
 
+mutable struct WeatherRow
+    T::Float64
+end
+
 struct Growth{T} <: AbstractBatch_Leaf_GrowthModel
     rate::T
     trace::Trace
@@ -22,6 +26,16 @@ function PSE.run!(m::Growth, status, env, constants, context)
 end
 
 function grow!(batch, backend)
+    if !isnothing(batch.owner)
+        if first(batch).environment isa WeatherRow
+            @test batch.rows isa Vector
+        else
+            @test batch.rows isa PSE._SharedBatchRows
+        end
+        @test eltype(batch) === typeof(first(batch))
+        @test last(batch).status === batch[end].status
+        @test_throws BoundsError batch[length(batch) + 1]
+    end
     push!(batch[1].model.trace, (backend, [row.object_id.value for row in batch]))
     for row in batch
         @test row.object_id == object_id(row.context)
@@ -247,9 +261,6 @@ end
 end
 
 const EA = PSE.EnvironmentAPI
-mutable struct WeatherRow
-    T::Float64
-end
 struct LocalWeather <: EA.AbstractEnvironmentBackend
     scratch::WeatherRow
 end

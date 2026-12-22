@@ -42,14 +42,15 @@ permits pooling. Each row provides `model`, `object_id`, `status`,
 Statuses are the same live views used by scalar kernels. Do not retain rows or
 contexts after returning.
 """
-struct ModelBatch{M,R} <: AbstractVector{R}
-    rows::Vector{R}
+struct ModelBatch{M,R,V<:AbstractVector{R}} <: AbstractVector{R}
+    rows::V
     owner::Union{Nothing,ExecutionBatchContextState}
 end
-ModelBatch{M}(rows::Vector{R}, owner=nothing) where {M,R} = ModelBatch{M,R}(rows, owner)
+ModelBatch{M}(rows::V, owner=nothing) where {M,V<:AbstractVector} =
+    ModelBatch{M,eltype(V),V}(rows, owner)
 Base.size(batch::ModelBatch) = size(batch.rows)
 Base.IndexStyle(::Type{<:ModelBatch}) = IndexLinear()
-Base.getindex(batch::ModelBatch, i::Int) = batch.rows[i]
+Base.@propagate_inbounds Base.getindex(batch::ModelBatch, i::Int) = batch.rows[i]
 
 # A workspace and its local trials may be requested on different steps (e.g.
 # Auto switches backend). Track changes since each cache's last successful use.
@@ -239,6 +240,22 @@ function _run_prepared_batch!(rows, executor, performance=nothing, segments=noth
     return nothing
 end
 
+# Shared weather and constants can be large. Keep a single copy for this
+# invocation and project rows from the live targets as the kernel reads them.
+struct _SharedBatchRows{R,T,E,C} <: AbstractVector{R}
+    targets::T
+    environment::E
+    constants::C
+end
+Base.size(rows::_SharedBatchRows) = size(rows.targets)
+Base.IndexStyle(::Type{<:_SharedBatchRows}) = IndexLinear()
+@inline _shared_row(target, environment, constants) =
+    (; target.object_id, target.model, status=target.status_view.status,
+        environment, constants, target.context)
+Base.@propagate_inbounds function Base.getindex(rows::_SharedBatchRows, i::Int)
+    return _shared_row(rows.targets[i], rows.environment, rows.constants)
+end
+
 function _prepare_scheduled_rows(batch, compiled, env_bindings, time,
     constants, temporal_streams, output_retention, shared_environment, performance)
     return map(batch.targets) do target
@@ -262,8 +279,21 @@ end
 
 function _execute_scheduled_batch!(executor, batch, compiled, env_bindings, time,
     constants, temporal_streams, output_retention, shared_environment, performance)
-    rows = _prepare_scheduled_rows(batch, compiled, env_bindings, time,
-        constants, temporal_streams, output_retention, shared_environment, performance)
+    targets = batch.targets
+    rows = if !(shared_environment isa UnspecifiedModelEnvironment) &&
+              isconcretetype(eltype(targets)) && first(targets).context isa RunContext
+        # Materialize all temporal inputs before any model can write an output.
+        for target in targets
+            _prepare_scheduled_target!(compiled, env_bindings, batch.application, target,
+                time, constants, temporal_streams, output_retention, shared_environment, performance)
+        end
+        R = typeof(_shared_row(first(targets), shared_environment, constants))
+        _SharedBatchRows{R,typeof(targets),typeof(shared_environment),typeof(constants)}(
+            targets, shared_environment, constants)
+    else
+        _prepare_scheduled_rows(batch, compiled, env_bindings, time,
+            constants, temporal_streams, output_retention, shared_environment, performance)
+    end
     started_at = _runtime_performance_start(performance)
     _run_prepared_batch!(rows, executor, performance, nothing, batch.context_state)
     _runtime_performance_finish!(performance, :scientific_kernel_execution, started_at)

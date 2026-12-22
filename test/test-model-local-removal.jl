@@ -48,11 +48,30 @@ end
     inputs = before.input_bindings_by_target[retained]
     calls = before.call_bindings_by_target[retained]
     reverse_index = before.observed_manual_call_binding_indices_by_callee_target
+    store = sim.temporal_streams.cohorts
+    owner(id) = (:response, ObjectId(id), :factor, :manual)
+    survivor = PSE.cohort_location(store, :factor, ObjectId(:d); owner=owner(:d))
+    removed = PSE.cohort_location(store, :factor, ObjectId(:a); owner=owner(:a))
+    payload = PSE._execution_cohort_target(removed)
 
     remove_object!(model, :a)
     remove_object!(model, :c)
+    # Compare both retirement paths on shallow copies of the real directories.
+    # Neither may mutate a target retained by another view.
+    delta = PSE.lifecycle_delta(model)
+    direct = typeof(store)(copy(store.cohorts), copy(store.locations))
+    reference = typeof(store)(copy(store.cohorts), copy(store.locations))
+    @test PSE._try_retire_local_call_cohorts!(direct, model, before.scenario_plan,
+        delta, sim.execution_plan.groups)
     continue!(sim)
     after = sim.compiled
+    PSE._retire_orphaned_call_cohorts!(reference, after.call_bindings_by_target, delta.removed)
+    @test direct.locations == reference.locations
+    @test direct.cohorts == reference.cohorts
+    @test direct.location_counts == reference.location_counts
+    @test PSE._execution_cohort_target(removed) === payload
+    @test PSE.cohort_location(store, :factor, ObjectId(:d); owner=owner(:d)) === survivor
+    @test all(id -> iszero(PSE._owner_location_count(store, owner(id))), (:a, :c))
     @test after.input_bindings === before.input_bindings
     @test after.call_bindings === before.call_bindings
     @test after.input_bindings_by_target[retained] === inputs
@@ -73,5 +92,25 @@ end
     continue!(sim)
     @test !haskey(reverse_index, (:factor, ObjectId(:e)))
     @test final_state(sim, :d).total == 24.
+end
+
+@testset "An inactive call family requires exhaustive retirement" begin
+    model = scene()
+    sim = run!(model; outputs=:all)
+    store = sim.temporal_streams.cohorts
+    owner = (:response, ObjectId(:a), :factor, :manual)
+    # The second family has no registered location and cannot be discovered
+    # by a lookup of the currently active target.
+    PSE.cohort_rows!(store, :factor, typeof((object_id=ObjectId(:a),))[]; owner)
+    @test PSE._owner_location_count(store, owner) == 1
+    before = copy(store.locations), copy(store.cohorts), copy(store.location_counts)
+    remove_object!(model, :a)
+    @test !PSE._try_retire_local_call_cohorts!(store, model, sim.compiled.scenario_plan,
+        PSE.lifecycle_delta(model), sim.execution_plan.groups)
+    @test before == (store.locations, store.cohorts, store.location_counts)
+    continue!(sim)
+    @test all(k -> PSE._execution_key_owner(k) != owner, keys(store.cohorts))
+    @test iszero(PSE._owner_location_count(store, owner))
+    @test final_state(sim, :d).total == 12.
 end
 end

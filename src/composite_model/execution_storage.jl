@@ -167,6 +167,64 @@ end
 _retire_call_cohort_targets!(::Nothing, binding, batches;
     schema=OpenExecutionCohortSchema(), batch_schema=nothing) = nothing
 
+# A nonempty root group has at least one cohort of its own. Every other
+# active owner needs at least one more. Equality rules out inactive families
+# and extra cohorts, without an additional per-caller index.
+function _one_cohort_per_call_owner(store, groups)
+    roots = count(group -> !isempty(group.batches), groups)
+    others = length(store.location_counts) - Int(_owner_location_count(store, nothing) > 0)
+    return length(store.cohorts) == roots + others
+end
+
+_stored_cohort_key(store, cohort::ExecutionCohort{T}) where {T} =
+    _execution_cohort_key(store, cohort.owner, cohort.application_id, T)
+
+# Only ordinary simulations with canonical owners and an open ID domain
+# recover an erased target type here. Prepared registries and arbitrary-owner
+# stores keep the existing key-only retirement path.
+_try_retire_local_call_cohorts!(::ExecutionCohortStore, model, plan, lifecycle, groups) = false
+function _try_retire_local_call_cohorts!(
+    store::ExecutionCohortStore{ObjectId,Union{Nothing,Tuple{Symbol,ObjectId,Symbol,Symbol}},CK,LK},
+    model, plan, lifecycle, groups,
+) where {CK,LK}
+    isempty(lifecycle.added) && isempty(lifecycle.reparented) || return false
+    dirty = lifecycle.structural_dirty_ids
+    !isempty(dirty) && length(dirty) == length(lifecycle.removed) || return false
+    _can_prune_local_bindings(model, plan, dirty) || return false
+    _one_cohort_per_call_owner(store, groups) || return false
+
+    # The unchanged declaration supplies every possible call namespace.
+    # Singular Self calls cannot lose a target on any surviving object.
+    # Stage all keys before detaching anything, including across nested calls.
+    retired = Tuple{LK,CK}[]
+    for snapshot in lifecycle.removed, call in plan.call_plans
+        id = snapshot.id
+        owner = (call.application_id, id, _compiled_call_name(call), _compiled_call_mode(call))
+        n = _owner_location_count(store, owner)
+        iszero(n) && continue  # This call has no live target on the removed object.
+        n == 1 || return false
+        found = false
+        for app in call.potential_callee_application_ids
+            key = _execution_location_key(store, owner, app, id)
+            location = get(store.locations, key, nothing)
+            isnothing(location) && continue
+            cohort = location.cohort
+            family = _stored_cohort_key(store, cohort)
+            get(store.cohorts, family, nothing) === cohort || return false
+            push!(retired, (key, family))
+            found = true
+            break
+        end
+        found || return false
+    end
+    for (key, family) in retired
+        delete!(store.locations, key)
+        _adjust_location_count!(store.location_counts, _execution_key_owner(key), -1)
+        delete!(store.cohorts, family)
+    end
+    return true
+end
+
 # A retired caller cannot materialize its calls again to release their targets.
 # Detach its namespaces from the simulation without touching target payloads or streams.
 function _retire_orphaned_call_cohorts!(store::ExecutionCohortStore{I}, bindings_by_target, removed) where {I}

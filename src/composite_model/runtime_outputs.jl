@@ -5115,6 +5115,42 @@ function _same_model_output_retention(
            current.retained_outputs_by_application
 end
 
+# The first organ of a scale can activate a previously empty producer and
+# its first temporal dependency together. Existing targets have no bindings
+# to replace if every new stream belongs to one of these newborns.
+function _retention_changes_only_new_targets(
+    previous::OutputRetentionPlan,
+    current::OutputRetentionPlan,
+    compiled::CompiledCompositeModel,
+    additions,
+)
+    (previous.retain_all || current.retain_all) && return false
+    previous.requested_outputs == current.requested_outputs || return false
+    length(current.temporal_dependencies) > length(previous.temporal_dependencies) || return false
+    for (key, horizon) in previous.dependency_horizons
+        get(current.dependency_horizons, key, nothing) == horizon || return false
+    end
+    objects = compiled.model.registry.objects
+    added_ids = _union_lifecycle_object_ids!(Set{keytype(objects)}(), objects,
+        (snapshot.id for snapshot in additions))
+    changed = compiled.changed_execution_target_ids
+    for key in current.temporal_dependencies
+        key in previous.temporal_dependencies && continue
+        application_id, variable = key
+        covered = _compiled_application_by_id(compiled, application_id) do application
+            # Distributed outputs may also write to pre-existing destinations.
+            variable in _model_output_names(application) || return false
+            0 < length(application.target_ids) <= length(added_ids) || return false
+            for id in application.target_ids
+                id in added_ids && (application.id, id) in changed || return false
+            end
+            return true
+        end
+        covered || return false
+    end
+    return true
+end
+
 _retention_destination_ids(::NoCompiledDistributedOutputs) = nothing
 _retention_destination_ids(outputs::CompiledDistributedOutputs) =
     outputs.destination_ids_by_application_variable
@@ -7577,8 +7613,13 @@ function _refresh_simulation_runtime!(simulation::Simulation)
             performance=simulation.performance,
         )
         if unobserved_compiled_owner || lifecycle.structural_kind in (:structural, :full)
-            _retire_orphaned_call_cohorts!(simulation.temporal_streams.cohorts,
-                simulation.compiled.call_bindings_by_target, lifecycle.removed)
+            store = simulation.temporal_streams.cohorts
+            if unobserved_compiled_owner || lifecycle.structural_kind === :full ||
+               !_try_retire_local_call_cohorts!(store, model, simulation.compiled.scenario_plan,
+                   lifecycle, simulation.execution_plan.groups)
+                _retire_orphaned_call_cohorts!(store,
+                    simulation.compiled.call_bindings_by_target, lifecycle.removed)
+            end
         end
         # A previously published owner can change membership beyond the
         # pending lifecycle delta, including at the same topology revision.
@@ -7654,6 +7695,7 @@ function _refresh_simulation_runtime!(simulation::Simulation)
             simulation.output_retention,
             simulation.compiled,
         )
+        retention_delta_covered = output_retention_reused
         if !output_retention_reused
             started_at = _runtime_performance_start(simulation.performance)
             refreshed_output_retention = compile_model_output_retention(
@@ -7675,6 +7717,11 @@ function _refresh_simulation_runtime!(simulation::Simulation)
                 simulation.output_retention,
                 refreshed_output_retention,
             )
+            retention_delta_covered = output_retention_reused ||
+                (pure_object_addition && _retention_changes_only_new_targets(
+                    simulation.output_retention, refreshed_output_retention,
+                    simulation.compiled, lifecycle.added,
+                ))
             output_retention_reused ||
                 (simulation.output_retention = refreshed_output_retention)
         end
@@ -7689,7 +7736,7 @@ function _refresh_simulation_runtime!(simulation::Simulation)
             simulation.compiled,
             simulation.output_retention,
             0,
-            output_retention_reused && !unobserved_compiled_owner ?
+            retention_delta_covered && !unobserved_compiled_owner ?
             simulation.compiled.changed_execution_target_ids : nothing,
         )
         started_at = _runtime_performance_start(simulation.performance)
@@ -7699,7 +7746,7 @@ function _refresh_simulation_runtime!(simulation::Simulation)
             simulation, environment_owner, previous_environment_bindings, started_at,
         )
         compiled = simulation.compiled
-        if unobserved_compiled_owner || !output_retention_reused ||
+        if unobserved_compiled_owner || !retention_delta_covered ||
            !environment_delta_covers_runtime || lifecycle.full_environment
             _refresh_simulation_execution_plan!(simulation, nothing)
         elseif issubset(lifecycle.environment_dirty_ids, lifecycle.structural_dirty_ids)
