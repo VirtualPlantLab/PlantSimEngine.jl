@@ -84,9 +84,22 @@ Implement this only for independent targets. All rows are prepared before the
 kernel runs. Write each row's declared outputs, finish any device work and
 return `nothing`. PlantSimEngine publishes afterwards. Do not change topology,
 rely on inter-row writes, or commit shared environment state in a batch kernel.
+A method that discovers an unsupported row while preparing inputs can return
+[`BatchUnavailable`](@ref) before performing any work with side effects.
 Kernel errors propagate without a retry.
 """
 function run_batch! end
+
+"""
+    PlantSimEngine.BatchUnavailable()
+
+Return this from `run_batch!` to decline the entire batch during read-only
+preparation. This allows a method to check eligibility and gather its inputs
+in one pass. The engine follows the same fallback path as for a false
+[`batch_available`](@ref) result. Never return this after recording a trial,
+writing state, launching device work or producing other side effects.
+"""
+struct BatchUnavailable end
 
 """
     PlantSimEngine.batch_available(batch::ModelBatch{<:MyModel}, ::PlantSimEngine.GPU)
@@ -128,7 +141,7 @@ end
 
 function _run_prepared_batch!(rows, executor, performance=nothing, segments=nothing, owner=nothing)
     batch = ModelBatch{typeof(first(rows).model)}(rows, owner)
-    if !batch_available(batch, executor)
+    if !batch_available(batch, executor) || run_batch!(batch, executor) isa BatchUnavailable
         if executor isa GPU && applicable(run_batch!, batch, CPU())
             # A GPU key grants no permission to combine applications on CPU.
             isnothing(segments) && return _run_prepared_batch!(rows, CPU(), performance, nothing, owner)
@@ -142,7 +155,6 @@ function _run_prepared_batch!(rows, executor, performance=nothing, segments=noth
         end
         return nothing
     end
-    run_batch!(batch, executor)
     _runtime_performance_count!(performance,
         executor isa GPU ? :scheduled_gpu_batches : :scheduled_cpu_batches)
     return nothing

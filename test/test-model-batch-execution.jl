@@ -34,6 +34,7 @@ PSE.run_batch!(batch::PSE.ModelBatch{<:Growth}, ::PSE.CPU) = grow!(batch, :cpu)
 # Exercise device selection on every CI worker with a Float32-only stand-in.
 PSE.batch_available(::PSE.ModelBatch{Growth{T}}, ::PSE.GPU) where {T} = T === Float32
 function PSE.run_batch!(batch::PSE.ModelBatch{<:Growth}, ::PSE.GPU)
+    any(row -> iszero(row.model.rate), batch) && return PSE.BatchUnavailable()
     grow!(batch, :gpu)
     batch[1].model.rate < 0 && error("failed after writing growth")
     return nothing
@@ -122,6 +123,7 @@ end
         (PSE.CPU(), 4f0, false, :cpu),  # only the GPU method opts in
         (PSE.Auto(min_batch_size=4), 4f0, false, :cpu),
         (PSE.GPU(), 4.0, false, :cpu),  # device method declines Float64
+        (PSE.GPU(), 0f0, false, :cpu),  # last row declines during preparation
     )
         trace = Trace()
         sim = run!(pooled_scene(trace; rate, separate); steps=2, outputs=:all, executor)

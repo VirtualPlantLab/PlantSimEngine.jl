@@ -125,6 +125,11 @@ with `call_model(row.context, :name)` for a singular dependency. Returning
 `false` lets the engine try the next implementation. An exception propagates
 without replaying the rows, because a kernel may already have changed state.
 
+If the eligibility check already has to gather every input, you can do
+both in one pass at the start of `run_batch!`. Return `PSE.BatchUnavailable()`
+when any row is unsupported. This declines the entire batch and allows the
+usual fallback. Make this decision before launching a kernel, modifying a
+status, recording a trial or making any other observable change.
 
 ## Reuse device buffers
 
