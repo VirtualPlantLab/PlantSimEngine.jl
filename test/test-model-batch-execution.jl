@@ -254,7 +254,7 @@ struct LocalWeather <: EA.AbstractEnvironmentBackend
     scratch::WeatherRow
 end
 EA.base_step_seconds(::LocalWeather) = 3600.
-EA.get_nsteps(::LocalWeather) = 1
+EA.get_nsteps(::LocalWeather) = 2
 EA.environment_variables(::LocalWeather) = Set((:T,))
 EA.bind_environment(::LocalWeather, o::Object, ctx, config) = geometry(o).temperature
 EA.sample(::LocalWeather, handle, variable::Symbol, time) = handle
@@ -271,10 +271,17 @@ end
         applications=(ModelSpec(Growth(2., log); on=Many(scale=:Leaf),
             environment=Environment(provider=:local_weather)),),
         environment=LocalWeather(WeatherRow(0.0)))
-    sim = run!(scene; executor=PSE.CPU())
+    sim = run!(scene; executor=PSE.CPU(), steps=1)
     @test final_state(sim, 2).growth == 22.0
     @test final_state(sim, 9).growth == 34.0
     @test log == [(:cpu, [2, 9])]
+
+    # A structural edit must not mask a pending change to a surviving leaf.
+    move_object!(scene, 2, (temperature=19.0,))
+    register_object!(scene, Object(10; scale=:Branch))
+    continue!(sim)
+    @test final_state(sim, 2).growth == 60.0
+    @test final_state(sim, 9).growth == 68.0
 end
 
 @testset "A failed batch is never replayed on another backend" begin

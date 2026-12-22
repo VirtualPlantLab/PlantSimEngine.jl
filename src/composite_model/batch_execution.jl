@@ -51,36 +51,108 @@ Base.size(batch::ModelBatch) = size(batch.rows)
 Base.IndexStyle(::Type{<:ModelBatch}) = IndexLinear()
 Base.getindex(batch::ModelBatch, i::Int) = batch.rows[i]
 
-# Owner identity is checked when synchronizing the scheduled batch. An
-# in-place lifecycle refresh can preserve both that identity and row count.
-function _batch_signature(batch, key)
-    model = first(batch).context.compiled.model
-    return (eltype(batch), length(batch), model.revision, model.runtime_revision, key)
+# A workspace and its local trials may be requested on different steps (e.g.
+# Auto switches backend). Track changes since each cache's last successful use.
+mutable struct BatchLayout{I}
+    ids::Vector{I}
+    dirty::Union{Nothing,Set{I}}
+end
+_batch_layout(batch) = BatchLayout(map(row -> row.object_id, batch), nothing)
+_batch_signature(batch, key) = (eltype(batch), key)
+
+function _mark_batch_layout!(layout::BatchLayout{I}, changed) where {I}
+    # Even an empty set asks for a membership check. A run can be split,
+    # merged, or reused for a different range of the same cohort.
+    dirty = isnothing(layout.dirty) ? (layout.dirty = Set{I}()) : layout.dirty
+    ids = layout.ids
+    # Only previous members can become stale. Both lists are in object order.
+    if length(changed) <= length(ids)
+        for id in changed
+            first(_sorted_object_id_position(ids, id)) && push!(dirty, id)
+        end
+    else
+        for id in ids
+            first(_sorted_object_id_position(changed, id)) && push!(dirty, id)
+        end
+    end
+    return nothing
+end
+
+# Keep heterogeneous workspace access unreachable for scalar-only execution.
+_uses_batch_caches(storage) = false
+_uses_batch_caches(storage::RuntimeStorage) = !isnothing(storage.executor)
+
+function _mark_batch_changes!(state, changed)
+    if isnothing(changed)
+        # No trustworthy target delta (e.g. full rebind).
+        state.workspace = nothing
+        state.local_trials = nothing
+    else
+        isnothing(state.workspace) || _mark_batch_layout!(state.workspace.layout, changed)
+        isnothing(state.local_trials) || _mark_batch_layout!(state.local_trials.layout, changed)
+    end
+    return nothing
+end
+
+function _batch_sources(layout::BatchLayout, batch)
+    ids, dirty = layout.ids, layout.dirty
+    same = length(ids) == length(batch)
+    isnothing(dirty) && same && return nothing
+    sources = Vector{Int}(undef, length(batch))
+    cursor = 1
+    for i in eachindex(batch)
+        id = batch[i].object_id
+        if !isnothing(dirty) && id in dirty
+            source = 0
+        elseif cursor <= length(ids) && ids[cursor] == id
+            source = cursor
+        else
+            found, position = _sorted_object_id_position(ids, id)
+            source = found ? position : 0
+        end
+        sources[i] = source
+        same &= source == i
+        iszero(source) || (cursor = source + 1)
+    end
+    same || return sources
+    layout.dirty = nothing
+    return nothing
 end
 
 """
-    PlantSimEngine.batch_workspace!(allocate, batch::ModelBatch, key)
+    PlantSimEngine.batch_workspace!(allocate, batch::ModelBatch, key; update=nothing)
 
 Request reusable scratch storage inside `run_batch!`. For a scheduled batch
-from one application, retain one workspace in the simulation. A new key
-replaces it. Include the backend, device and array layout in the key. The
-engine checks the row type, length and model revisions automatically.
+from one application, retain one workspace in the simulation. Include the
+backend, device and array layout in the key. A different key or row type,
+or a refresh without reliable change information, calls `allocate()` again.
 Manual calls and pools of applications allocate temporary storage.
 
-Always fill inputs from the current rows, even if the workspace was reused.
-A row may refer to a different object or model after a lifecycle change.
-Never store statuses, contexts or local trial views here.
+When rows change, the default is to allocate again. Optionally supply
+`update(previous, sources)` returning the refreshed workspace. For current
+row `i`, `sources[i]` is its previous one-based index, or zero for a new
+object or changed bindings. Discard old rows absent from `sources`.
+The indices refer to the last use of this workspace, even across skipped steps.
+
+Always fill live inputs from the current rows. Never store statuses, contexts
+or local trial views here.
 """
-function batch_workspace!(allocate::F, batch::ModelBatch, key) where {F}
+function batch_workspace!(allocate::F, batch::ModelBatch, key; update=nothing) where {F}
     state = batch.owner
     isnothing(state) && return allocate()
     signature = _batch_signature(batch, key)
     cached = state.workspace
-    if isnothing(cached) || !isequal(cached.signature, signature)
-        cached = (; signature, buffers=allocate())
-        state.workspace = cached
+    buffers = if isnothing(cached) || !isequal(cached.signature, signature)
+        allocate()
+    else
+        sources = _batch_sources(cached.layout, batch)
+        isnothing(sources) && return cached.buffers
+        # A throwing in-place update must never leave a reusable partial result.
+        state.workspace = nothing
+        isnothing(update) ? allocate() : update(cached.buffers, sources)
     end
-    return cached.buffers
+    state.workspace = (; signature, buffers, layout=_batch_layout(batch))
+    return buffers
 end
 
 """

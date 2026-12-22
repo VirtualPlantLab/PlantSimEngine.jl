@@ -103,6 +103,9 @@ end
 end
 
 const trial_ids = UInt[]
+const workspace_ids = UInt[]
+const row_updates = Vector{Int}[]
+const allocations = Ref(0)
 
 function PSE.run_batch!(batch::PSE.ModelBatch{Balance}, ::PSE.CPU)
     if isempty(trial_ids)
@@ -112,6 +115,19 @@ function PSE.run_batch!(batch::PSE.ModelBatch{Balance}, ::PSE.CPU)
     @test length(trials) == length(batch)
     # Keep only an identity token. The engine owns all trial handles.
     push!(trial_ids, objectid(trials))
+
+    # Stand in for a per-leaf buffer. Only new rows need their ID filled in.
+    update = function (previous, sources)
+        push!(row_updates, collect(sources))
+        return [iszero(src) ? batch[i].object_id : previous[src] for (i, src) in enumerate(sources)]
+    end
+    ids = PSE.batch_workspace!(batch, :leaf_ids; update) do
+        allocations[] += 1
+        map(row -> row.object_id, batch)
+    end
+    @test ids == map(row -> row.object_id, batch)
+    push!(workspace_ids, objectid(ids))
+
     results = map(batch, trials) do row, path
         response, factor = path
         @test response.model isa Response
@@ -138,8 +154,8 @@ function PSE.run_batch!(batch::PSE.ModelBatch{Balance}, ::PSE.CPU)
     return nothing
 end
 
-@testset "Scheduled local trials reuse links and follow live objects" begin
-    scene = CompositeModel(Object(:a; scale=:Leaf), Object(:b; scale=:Leaf);
+function balance_scene(objects...)
+    return CompositeModel(objects...;
         applications=(
             ModelSpec(Balance(); name=:balance, on=Many(scale=:Leaf),
                 calls=(response=One(within=Self(), application=:response),)),
@@ -147,11 +163,17 @@ end
                 calls=(factor=One(within=Self(), application=:factor),)),
             ModelSpec(Factor(2f0); name=:factor, on=Many(scale=:Leaf)),
         ), environment=(T=3f0, duration=Hour(1)))
+end
+
+@testset "Scheduled local trials reuse links and follow live objects" begin
+    scene = balance_scene(Object(:a; scale=:Leaf), Object(:b; scale=:Leaf))
     sim = run!(scene; executor=PSE.CPU(), outputs=:all)
     model_status(scene, :a).value = 100f0
     continue!(sim)
     @test length(trial_ids) == 2
     @test trial_ids[1] == trial_ids[2]
+    @test workspace_ids[1] == workspace_ids[2]
+    @test isempty(row_updates)
     @test final_state(sim, :a).value == 116f0
     @test final_state(sim, :b).value == 32f0
 
@@ -160,10 +182,78 @@ end
     continue!(sim; steps=2)
     @test length(trial_ids) == 4
     @test trial_ids[3] == trial_ids[4]
+    @test workspace_ids[3] == workspace_ids[4]
+    @test row_updates == [[2, 0]]
     @test final_state(sim, :b).value == 64f0
     @test final_state(sim, :c).value == 32f0
     @test last.(outputs(sim)[(:balance, ObjectId(:a), :value)]) == Float32[16, 116]
     @test last.(outputs(sim)[(:balance, ObjectId(:c), :value)]) == Float32[16, 32]
+
+    register_object!(scene, Object(:branch; scale=:Branch))
+    continue!(sim)
+    @test trial_ids[5] == trial_ids[4]
+    @test workspace_ids[5] == workspace_ids[4]
+    @test row_updates == [[2, 0]]
+
+    register_object!(scene, Object(:bb; scale=:Leaf))
+    continue!(sim)
+    @test row_updates == [[2, 0], [1, 0, 2]]
+    @test final_state(sim, :bb).value == 16f0
+
+    # Two barriers without a kernel invocation must map back to [b, bb, c].
+    remove_object!(scene, :bb)
+    continue!(sim; steps=0)
+    register_object!(scene, Object(:d; scale=:Leaf))
+    continue!(sim; steps=0)
+    @test length(row_updates) == 2
+    continue!(sim)
+    @test row_updates == [[2, 0], [1, 0, 2], [1, 3, 0]]
+    @test final_state(sim, :b).value == 112f0
+    @test final_state(sim, :c).value == 80f0
+    @test final_state(sim, :d).value == 16f0
+    @test last.(outputs(sim)[(:balance, ObjectId(:bb), :value)]) == Float32[16]
+
+    remove_object!(scene, :c)
+    continue!(sim)
+    @test row_updates[end] == [1, 3]
+    @test final_state(sim, :b).value == 128f0
+    @test final_state(sim, :d).value == 32f0
+
+    # A targeted rebind can affect a survivor without any membership edit.
+    mark_environment_binding_dirty!(scene, :d)
+    continue!(sim)
+    @test row_updates[end] == [1, 0]
+    @test allocations[] == 1
+    # Without a trusted delta both caches start afresh.
+    mark_environment_binding_dirty!(scene)
+    continue!(sim)
+    @test allocations[] == 2
+    @test length(row_updates) == 5
+    @test final_state(sim, :b).value == 160f0
+    @test final_state(sim, :d).value == 64f0
+end
+
+@testset "MTG organs enter and leave an existing batch" begin
+    MTG = PSE.MultiScaleTreeGraph
+    root = MTG.Node(MTG.NodeMTG("/", :Scene, 1, 0))
+    plant = MTG.Node(root, MTG.NodeMTG("+", :Plant, 1, 1))
+    first_leaf = MTG.Node(plant, MTG.NodeMTG("+", :Leaf, 1, 2))
+    sim = run!(balance_scene(root); executor=PSE.CPU(), outputs=:all)
+    first_id = object_id(sim, first_leaf)
+    initial = allocations[]
+    newborn = add_organ!(plant, sim, :+, :Leaf, 2; index=2)
+    second_id = object_id(sim, newborn)
+    continue!(sim)
+    @test row_updates[end] == [1, 0]
+    @test final_state(sim, first_id).value == 32f0
+    @test final_state(sim, second_id).value == 16f0
+
+    remove_object!(sim.model, first_id)
+    continue!(sim)
+    @test allocations[] == initial
+    @test row_updates[end] == [2]
+    @test final_state(sim, second_id).value == 32f0
+    @test last.(outputs(sim)[(:balance, first_id, :value)]) == Float32[16, 32]
 end
 
 end

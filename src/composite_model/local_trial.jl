@@ -130,19 +130,26 @@ batch, call [`record_trials!`](@ref) once before writing results.
 """
 function local_trials(batch::ModelBatch, path::Tuple{Symbol,Vararg{Symbol}})
     state = batch.owner
-    if !isnothing(state)
-        signature = _batch_signature(batch, path)
-        cached = state.local_trials
-        if !isnothing(cached) && cached.signature == signature
-            return _available_trial_paths(batch, cached.paths)
-        end
+    signature = _batch_signature(batch, path)
+    cached = isnothing(state) ? nothing : state.local_trials
+    paths = if !isnothing(cached) && cached.signature == signature
+        sources = _batch_sources(cached.layout, batch)
+        isnothing(sources) && return _available_trial_paths(batch, cached.paths)
+        _refresh_trial_paths(batch, path, cached.paths, sources)
+    else
+        map(row -> _trial_path(row.context, path), batch)
     end
-    paths = map(row -> _trial_path(row.context, path), batch)
     any(isnothing, paths) && return nothing
     if !isnothing(state)
-        state.local_trials = (; signature, paths)
+        state.local_trials = (; signature, paths, layout=_batch_layout(batch))
     end
-    return paths
+    return _available_trial_paths(batch, paths)
+end
+
+function _refresh_trial_paths(batch, path, previous, sources)
+    return map(batch, sources) do row, source
+        iszero(source) ? _trial_path(row.context, path) : previous[source]
+    end
 end
 
 """

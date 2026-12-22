@@ -145,13 +145,40 @@ for (i, row) in enumerate(batch)
 end
 ```
 
-A scheduled batch keeps one workspace in its simulation. A change of key,
-row type, length or runtime bindings triggers a new allocation. Growth or
-removal can replace objects even when the batch size stays constant. Pooled
-applications and manual calls get temporary buffers. You can keep converted
-immutable model parameters in the workspace. Refill the inputs every time,
+A scheduled batch keeps one workspace in its simulation. A new key or row
+type starts a fresh workspace. Pooled applications and manual calls get
+temporary buffers. Refill inputs from live values on every invocation,
 including weather and values provided by other models. Keep all status,
 context and trial references local to the current invocation.
+
+### Keep parameters when a plant grows
+
+Suppose leaves `a` and `c` already have converted parameters. A new leaf
+`b` enters the batch between them. PlantSimEngine can pass `[1, 0, 2]`
+to an optional update function. The first and third rows reuse the old
+parameters. Only the middle row needs a conversion. Removing `a` on the
+next step would give `[2, 3]`.
+
+For the example's `CappedResponse`, a batch method could maintain a column
+of capacities like this.
+
+```julia
+update = function (previous, sources)
+    return [iszero(src) ? batch[i].model.capacity : previous[src]
+            for (i, src) in enumerate(sources)]
+end
+capacities = PSE.batch_workspace!(batch, (:cpu, :capacity); update) do
+    [row.model.capacity for row in batch]
+end
+```
+
+Indices refer to the last use of this workspace, even if several edits
+occurred while the batch was skipped. A zero also marks changed bindings,
+including a replacement at the same batch size. An update may return new
+storage or reuse the old allocation. A backend can keep spare device slots
+and transfer only changed parameters. Without an update function, changes
+to the batch trigger a fresh allocation. A refresh without reliable target
+information also starts fresh. Unaffected applications keep their caches.
 
 ## Compile the same model for a device
 
@@ -205,9 +232,9 @@ photo.model, law.model, photo.status.aPPFD
 
 The scheduler already knows which object each call targets. On first use
 the engine checks that the two calls can share local state. A scheduled
-batch reuses the resulting links across steps. A change to the bindings
-invalidates the links and the workspace together. Manual batches and
-pooled applications prepare the links for each invocation.
+batch reuses the resulting links across steps. After a targeted change,
+only new and affected rows need their links resolved again. Manual batches
+and pooled applications prepare the links for each invocation.
 
 When every row has executed the whole chain, validate all results, then
 call `PSE.record_trials!(trials)` once before updating live statuses.

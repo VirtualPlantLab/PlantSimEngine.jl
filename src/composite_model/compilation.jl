@@ -2349,6 +2349,7 @@ function _refresh_prepared_bindings!(
             previous_temporal_sources_seed=structural.previous_temporal_sources,
             changed_application_ids_seed=structural.changed_application_ids,
             changed_target_ids_seed=structural.changed_target_ids,
+            local_removal=structural.local_removal,
             pure_addition=false, structural_dirty_ids=dirty_object_ids, performance,
         )
         _remove_stale_status_views!(refreshed, structural.changed_target_ids)
@@ -4522,6 +4523,56 @@ function _retain_structural_input_binding!(binding, retained, objects, dirty,
     return nothing
 end
 
+# A singular Self selector cannot lose a source while its consumer survives.
+# It contributes neither dynamic selector candidates nor shared Many storage.
+_local_binding_plan(plan) =
+    plan.selector isa One && plan.matcher.scope isa Self && isnothing(plan.matcher.relation)
+
+function _can_prune_local_bindings(model, plan, dirty)
+    return plan.distributed_output_plans isa NoCompiledDistributedOutputPlans &&
+           all(id -> !haskey(model.registry.objects, id), dirty) &&
+           all(_local_binding_plan, plan.input_plans) &&
+           all(_local_binding_plan, plan.call_plans)
+end
+
+function _prune_local_binding_rows!(bindings, by_target, removed_targets, dirty::Set{I}) where {I}
+    count = 0
+    for key in removed_targets
+        count += length(pop!(by_target, key, ()))
+    end
+    # Growth appends rows. A recently added organ can often be removed
+    # without reading the whole vector. Keep the order of the surviving rows.
+    removed = Int[]
+    count == 0 && return removed
+    for i in lastindex(bindings):-1:1
+        (getfield(bindings[i], :consumer_id)::I) in dirty || continue
+        push!(removed, i)
+        length(removed) == count && break
+    end
+    reverse!(removed)
+    deleteat!(bindings, removed)
+    return removed
+end
+
+function _prune_local_bindings!(compiled, removed_targets, dirty)
+    _prune_local_binding_rows!(compiled.input_bindings, compiled.input_bindings_by_target,
+        removed_targets, dirty)
+    removed = _prune_local_binding_rows!(compiled.call_bindings, compiled.call_bindings_by_target,
+        removed_targets, dirty)
+    # Every caller of a removed callee was removed with it. Surviving
+    # reverse edges only need their positions shifted after compaction.
+    index = compiled.observed_manual_call_binding_indices_by_callee_target
+    for key in removed_targets
+        delete!(index, key)
+    end
+    if !isempty(removed) && first(removed) <= length(compiled.call_bindings)
+        for positions in values(index), i in eachindex(positions)
+            positions[i] -= searchsortedlast(removed, positions[i])
+        end
+    end
+    return nothing
+end
+
 function _prepare_structural_compiled_delta(
     model::CompositeModel,
     compiled::CompiledCompositeModel,
@@ -4555,10 +4606,19 @@ function _prepare_structural_compiled_delta(
         delete!(applications_by_object, object_id)
     end
 
+    forced_input_binding_keys = _input_binding_key_set(model.registry.objects)
+    forced_call_target_keys = _object_key_set(Tuple{Symbol,I})
+    previous_temporal_sources = _previous_temporal_source_storage(model)
+    if _can_prune_local_bindings(model, compiled.scenario_plan, dirty)
+        _prune_local_bindings!(compiled, removed_target_keys, dirty)
+        _runtime_performance_finish!(performance, :structural_delta_prepare, started_at)
+        return (; compiled, forced_input_binding_keys, forced_call_target_keys,
+            previous_temporal_sources, changed_application_ids,
+            changed_target_ids=removed_target_keys, local_removal=true)
+    end
+
     input_bindings = similar(compiled.input_bindings, 0)
     sizehint!(input_bindings, length(compiled.input_bindings))
-    forced_input_binding_keys = _input_binding_key_set(model.registry.objects)
-    previous_temporal_sources = _previous_temporal_source_storage(model)
     for binding in compiled.input_bindings
         _with_model_input_binding(_retain_structural_input_binding!, compiled.input_bindings,
             binding, input_bindings, model.registry.objects, dirty, forced_input_binding_keys,
@@ -4577,7 +4637,6 @@ function _prepare_structural_compiled_delta(
         end
         push!(call_bindings, binding)
     end
-    forced_call_target_keys = _object_key_set(Tuple{Symbol,I})
     for binding in call_bindings
         _compiled_call_membership_is_observed(binding) || continue
         _sorted_object_ids_intersect_set(binding.callee_object_ids, dirty) ||
@@ -4635,6 +4694,7 @@ function _prepare_structural_compiled_delta(
         previous_temporal_sources=previous_temporal_sources,
         changed_application_ids=changed_application_ids,
         changed_target_ids=removed_target_keys,
+        local_removal=false,
     )
     _runtime_performance_finish!(
         performance,
@@ -4669,7 +4729,7 @@ function _refresh_scene_call_bindings!(
     added_applications,
     added_ids,
     forced_call_target_keys,
-    pure_addition::Bool,
+    reuse_call_index::Bool,
     performance,
 )
     applications = compiled.applications
@@ -4725,7 +4785,7 @@ function _refresh_scene_call_bindings!(
             )
             if isnothing(extension)
                 push!(rebuilt_existing_call_targets, key)
-            elseif pure_addition
+            elseif reuse_call_index
                 _extend_observed_manual_call_binding_callee_target_index!(
                     observed_manual_call_binding_indices_by_callee_target,
                     binding,
@@ -4824,7 +4884,7 @@ function _refresh_scene_call_bindings!(
                     binding,
                     model.revision,
                 )
-                pure_addition &&
+                reuse_call_index &&
                     _index_observed_manual_call_binding_by_callee_target!(
                         observed_manual_call_binding_indices_by_callee_target,
                         call_bindings[binding_index],
@@ -4836,7 +4896,7 @@ function _refresh_scene_call_bindings!(
     end
     append!(call_bindings, new_call_bindings)
     dynamic_call_binding_indices = compiled.dynamic_call_binding_indices
-    if !pure_addition
+    if !reuse_call_index
         observed_manual_call_binding_indices_by_callee_target =
             _index_observed_manual_call_bindings_by_callee_target(
                 call_bindings,
@@ -4852,7 +4912,7 @@ function _refresh_scene_call_bindings!(
             call_bindings[binding_index],
             binding_index,
         )
-        pure_addition &&
+        reuse_call_index &&
             _index_observed_manual_call_binding_by_callee_target!(
                 observed_manual_call_binding_indices_by_callee_target,
                 call_bindings[binding_index],
@@ -5050,6 +5110,7 @@ function _extend_compiled_scene(
     changed_application_ids_seed=Set{Symbol}(),
     changed_target_ids_seed=_object_key_set(Tuple{Symbol,keytype(model.registry.objects)}),
     pure_addition::Bool=true,
+    local_removal::Bool=false,
     structural_dirty_ids=ObjectId[],
     performance=nothing,
 )
@@ -5171,7 +5232,7 @@ function _extend_compiled_scene(
             added_applications,
             added_ids,
             forced_call_target_keys,
-            pure_addition,
+            pure_addition || local_removal,
             performance,
         )
     call_bindings = compiled.call_bindings
@@ -5194,7 +5255,7 @@ function _extend_compiled_scene(
     previous_temporal_sources = copy(previous_temporal_sources_seed)
     processed_many_sources = IdDict{Any,Nothing}()
     previous_shared_many_sources = IdDict{Any,Vector{I}}()
-    rebuild_dynamic_input_index = !pure_addition
+    rebuild_dynamic_input_index = !pure_addition && !local_removal
     # Keep one key schema; the inactive alias is never queried as writer evidence.
     writer_rebind_keys = forced_input_binding_keys
     has_writer_rebinds = false

@@ -3076,8 +3076,8 @@ function _synchronize_model_execution_batch_contexts!(
     # complete slow path.
     state.compiled = compiled
     state.environment_bindings = environment_bindings
-    state.workspace = nothing
-    state.local_trials = nothing
+    # Cache lifetimes follow target deltas in _refresh_model_execution_group!,
+    # independently of the scene-wide compiled and environment owners.
     return nothing
 end
 
@@ -4676,6 +4676,14 @@ function _refresh_model_execution_group!(
         output_retention, previous_group;
         batch_schema=_execution_group_batch_schema(previous_group),
     )
+    if !isnothing(previous_group) && _uses_batch_caches(temporal_streams)
+        schema = _execution_group_batch_schema(previous_group)
+        for raw_batch in assembled.batches
+            _with_execution_batch(schema, raw_batch) do batch
+                _mark_batch_changes!(batch.context_state, changed_object_ids)
+            end
+        end
+    end
     reused_group = !isnothing(previous_group) &&
                    previous_group.application === application &&
                    _same_execution_members(previous_group.batches, assembled.batches)
@@ -7518,6 +7526,18 @@ end
     return nothing
 end
 
+function _include_environment_targets!(applications, targets, compiled, dirty_ids)
+    for dirty_id in dirty_ids
+        object_id = _index_object_id(compiled.applications_by_object, dirty_id)
+        memberships = _application_membership_slots(compiled, object_id)
+        for name in _application_membership_names(memberships)
+            push!(applications, name)
+            push!(targets, (name, object_id))
+        end
+    end
+    return applications
+end
+
 function _refresh_simulation_runtime!(simulation::Simulation)
     model = simulation.model
     unobserved_compiled_owner = simulation.compiled !== getfield(model, :binding_cache)
@@ -7678,11 +7698,20 @@ function _refresh_simulation_runtime!(simulation::Simulation)
         _refresh_simulation_environment_bindings!(
             simulation, environment_owner, previous_environment_bindings, started_at,
         )
-        changed_execution_application_ids = !unobserved_compiled_owner &&
-                                            output_retention_reused && environment_delta_covers_runtime ?
-                                            simulation.compiled.changed_execution_application_ids :
-                                            nothing
-        _refresh_simulation_execution_plan!(simulation, changed_execution_application_ids)
+        compiled = simulation.compiled
+        if unobserved_compiled_owner || !output_retention_reused ||
+           !environment_delta_covers_runtime || lifecycle.full_environment
+            _refresh_simulation_execution_plan!(simulation, nothing)
+        elseif issubset(lifecycle.environment_dirty_ids, lifecycle.structural_dirty_ids)
+            _refresh_simulation_execution_plan!(simulation, compiled.changed_execution_application_ids)
+        else
+            # A move and an unrelated addition can share a barrier. Include
+            # the moved targets even if their structural bindings survived.
+            applications = copy(compiled.changed_execution_application_ids)
+            targets = copy(compiled.changed_execution_target_ids)
+            _include_environment_targets!(applications, targets, compiled, lifecycle.environment_dirty_ids)
+            _refresh_simulation_execution_plan!(simulation, applications, targets)
+        end
     elseif environment_bindings_dirty(model) ||
            simulation.environment_bindings !== getfield(model, :environment_binding_cache) ||
            simulation.environment_bindings.environment_revision !=
@@ -7704,16 +7733,8 @@ function _refresh_simulation_runtime!(simulation::Simulation)
         changed_environment_application_ids = if isnothing(dirty_environment_object_ids)
             nothing
         else
-            application_ids = Set{Symbol}()
-            for dirty_object_id in dirty_environment_object_ids
-                object_id = _index_object_id(simulation.compiled.applications_by_object, dirty_object_id)
-                memberships = _application_membership_slots(simulation.compiled, object_id)
-                for name in _application_membership_names(memberships)
-                    push!(application_ids, name)
-                    push!(changed_environment_target_ids, (name, object_id))
-                end
-            end
-            application_ids
+            _include_environment_targets!(Set{Symbol}(), changed_environment_target_ids,
+                simulation.compiled, dirty_environment_object_ids)
         end
         previous_environment_bindings = isnothing(simulation.performance) ?
                                         nothing :
