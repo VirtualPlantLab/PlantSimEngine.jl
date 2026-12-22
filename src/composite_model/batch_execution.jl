@@ -19,7 +19,8 @@ struct GPU end
     PlantSimEngine.Auto(; min_batch_size=1)
 
 Try `GPU()` on batches of at least `min_batch_size` targets and `CPU()` on smaller
-batches. The threshold is inclusive and applies to each current execution batch.
+batches. The threshold is inclusive and counts all targets in a compatible
+GPU batch, including applications combined through [`batch_key`](@ref).
 """
 struct Auto
     min_batch_size::Int
@@ -34,8 +35,9 @@ const BatchExecutor = Union{CPU,GPU,Auto}
 """
     PlantSimEngine.ModelBatch{M}
 
-An invocation-scoped, ordered vector of independent targets for one application
-and concrete model type `M`. Each row provides `model`, `object_id`, `status`,
+An invocation-scoped, ordered vector of independent targets for one concrete
+model type `M`. Rows belong to one application unless [`batch_key`](@ref)
+permits pooling. Each row provides `model`, `object_id`, `status`,
 `environment`, `constants` and `context`. Read parameters from **each** model.
 Statuses are the same live views used by scalar kernels. Do not retain rows or
 contexts after returning.
@@ -98,11 +100,16 @@ end
     return (; target.object_id, target.model, status, environment, constants, context)
 end
 
-function _run_prepared_batch!(rows, executor, performance=nothing)
+function _run_prepared_batch!(rows, executor, performance=nothing, segments=nothing)
     batch = ModelBatch{typeof(first(rows).model)}(rows)
     if !batch_available(batch, executor)
         if executor isa GPU && applicable(run_batch!, batch, CPU())
-            return _run_prepared_batch!(rows, CPU(), performance)
+            # A GPU key grants no permission to combine applications on CPU.
+            isnothing(segments) && return _run_prepared_batch!(rows, CPU(), performance)
+            for segment in segments
+                _run_prepared_batch!(segment, CPU(), performance)
+            end
+            return nothing
         end
         for row in rows
             run!(row.model, row.status, row.environment, row.constants, row.context)
@@ -115,17 +122,17 @@ function _run_prepared_batch!(rows, executor, performance=nothing)
     return nothing
 end
 
-function _execute_scheduled_batch!(executor, batch, compiled, env_bindings, time,
+function _prepare_scheduled_rows(batch, compiled, env_bindings, time,
     constants, temporal_streams, output_retention, shared_environment, performance)
-    rows = map(batch.targets) do target
+    return map(batch.targets) do target
         status, environment, context = _prepare_scheduled_target!(
             compiled, env_bindings, batch.application, target, time, constants,
             temporal_streams, output_retention, shared_environment, performance)
         _batch_row(target, status, environment, constants, context, shared_environment)
     end
-    started_at = _runtime_performance_start(performance)
-    _run_prepared_batch!(rows, executor, performance)
-    _runtime_performance_finish!(performance, :scientific_kernel_execution, started_at)
+end
+
+function _publish_scheduled_batch!(batch, time, performance)
     if batch.output_publication.enabled
         started_at = _runtime_performance_start(performance)
         for target in batch.targets
@@ -134,6 +141,16 @@ function _execute_scheduled_batch!(executor, batch, compiled, env_bindings, time
         _runtime_performance_finish!(performance, :output_publication, started_at)
     end
     return nothing
+end
+
+function _execute_scheduled_batch!(executor, batch, compiled, env_bindings, time,
+    constants, temporal_streams, output_retention, shared_environment, performance)
+    rows = _prepare_scheduled_rows(batch, compiled, env_bindings, time,
+        constants, temporal_streams, output_retention, shared_environment, performance)
+    started_at = _runtime_performance_start(performance)
+    _run_prepared_batch!(rows, executor, performance)
+    _runtime_performance_finish!(performance, :scientific_kernel_execution, started_at)
+    return _publish_scheduled_batch!(batch, time, performance)
 end
 
 # The caller owns the publication decision. Hold every context lease until the
@@ -157,5 +174,112 @@ function _execute_call_batch!(executor, targets, batch, publish, sampled_environ
             target.call_context_cache.in_use = false
         end
     end
+    return nothing
+end
+
+"""
+    PlantSimEngine.batch_key(model, ::PlantSimEngine.GPU)
+    PlantSimEngine.batch_key(model, ::PlantSimEngine.CPU)
+
+Return a shared key, e.g. `:leaf_response`, to allow independent scheduled
+applications to share a `run_batch!` invocation on that backend. The default
+`nothing` keeps applications separate. A key must be read-only and stable
+throughout a step. Each target, including overrides, must agree on the key
+and concrete model type. Read model parameters from each row.
+
+Only consecutive, due applications with one batch each, disjoint targets
+and no ordering edge between them can share a kernel. Calls, live
+`from_status` inputs, updates, distributed outputs and environment writes
+keep applications separate. Manual calls keep their own batch boundaries.
+"""
+batch_key(model, ::Union{CPU,GPU}) = nothing
+
+function _single_scheduled_batch(groups, entry)
+    group = groups[entry.application_slot]
+    isnothing(group) && return nothing
+    length(group.batches) == 1 || return nothing
+    batch = first(group.batches)
+    return isempty(batch.targets) ? nothing : batch
+end
+
+# Only local writes and declared producer reads can rely on the schedule's
+# ordering edges. A direct Status read may have no producer edge at all.
+function _admit_pooled_batch!(ids, blocked, batch, plan, ::Type{M}, executor, key) where {M}
+    application = batch.application
+    application.id in blocked && return false
+    isempty(application.call_plans) || return false
+    isempty(updates(application.spec)) || return false
+    isempty(_model_distributed_output_names(application)) || return false
+    isempty(_model_environment_output_names(application)) || return false
+    for input in plan.input_plans_by_application[application.id]
+        _input_route_from_status(input.route) && return false
+    end
+    for target in batch.targets
+        typeof(target.model) === M || return false
+        isequal(batch_key(target.model, executor), key) || return false
+        target.object_id in ids && return false
+        push!(ids, target.object_id)
+    end
+    union!(blocked, plan.application_children[application.id])
+    return true
+end
+
+# Never cache a target vector across a refresh. Stop at the first gap, even
+# if a later application has the same key. The schedule remains in its order.
+function _run_scheduled_pool!(requested::BatchExecutor, simulation, schedule, due, start)
+    start == lastindex(due) && return (false, start)
+    groups = simulation.execution_plan.groups_by_application_slot
+    head = _single_scheduled_batch(groups, schedule.entries[due[start]])
+    isnothing(head) && return (false, start)
+    model = first(head.targets).model
+    M = typeof(model)
+    executor = requested isa Auto ? (_has_batch_method(M, GPU()) ? GPU() : CPU()) : requested
+    key = batch_key(model, executor)
+    isnothing(key) && return (false, start)
+    _has_batch_method(M, executor) || return (false, start)
+
+    plan = simulation.compiled.scenario_plan
+    ids, blocked = Set{ObjectId}(), Set{Symbol}()
+    pool = CompiledExecutionBatch[]
+    for index in start:lastindex(due)
+        due[index] == due[start] + index - start || break
+        batch = _single_scheduled_batch(groups, schedule.entries[due[index]])
+        isnothing(batch) && break
+        _admit_pooled_batch!(ids, blocked, batch, plan, M, executor, key) || break
+        push!(pool, batch)
+    end
+    length(pool) > 1 || return (false, start)
+    through = start + length(pool) - 1
+    if requested isa Auto && executor isa GPU
+        sum(batch -> length(batch.targets), pool) >= requested.min_batch_size || return (false, through)
+    end
+    _execute_scheduled_pool!(pool, executor, simulation)
+    return (true, through)
+end
+
+function _execute_scheduled_pool!(pool, executor, simulation)
+    step = simulation.execution_plan.schedule.last_step
+    performance = simulation.performance
+    # Each segment retains its own environment, status, context and publication
+    # bindings. Only the scientific kernel sees the combined vector.
+    segments = map(pool) do batch
+        shared = _prepare_batch_environment_and_contexts!(batch, simulation.compiled,
+            simulation.environment_bindings, step, simulation.constants,
+            simulation.temporal_streams, simulation.output_retention, performance)
+        _prepare_scheduled_rows(batch, simulation.compiled, simulation.environment_bindings,
+            float(step), simulation.constants, simulation.temporal_streams,
+            simulation.output_retention, shared, performance)
+    end
+    rows = reduce(vcat, segments)
+    started_at = _runtime_performance_start(performance)
+    _run_prepared_batch!(rows, executor, performance, segments)
+    _runtime_performance_finish!(performance, :scientific_kernel_execution, started_at)
+    for batch in pool
+        _publish_scheduled_batch!(batch, float(step), performance)
+    end
+    _runtime_performance_count!(performance, :application_groups_considered, length(pool))
+    _runtime_performance_count!(performance, :application_groups_visited, length(pool))
+    _runtime_performance_count!(performance, :execution_batches_visited, length(pool))
+    _runtime_performance_count!(performance, :execution_targets_visited, length(rows))
     return nothing
 end

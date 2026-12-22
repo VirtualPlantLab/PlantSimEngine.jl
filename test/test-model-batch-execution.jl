@@ -85,6 +85,90 @@ end
     end
 end
 
+# The GPU kernel can pool across applications, but its CPU counterpart
+# deliberately only supports one application at a time.
+PSE.batch_key(m::Growth, ::PSE.GPU) = m.rate > 5 ? :fast : :standard
+
+function pooled_scene(trace; rate=4f0, separate=false)
+    template = CompositeModelTemplate((
+        ModelSpec(Growth(oftype(rate, 2), trace); name=:growth, on=Many(scale=:Leaf)),
+    ))
+    a = ObjectInstance(:a, template; root=Object(:a; scale=:Plant, parent=:scene),
+        objects=(Object(:a1; scale=:Leaf, parent=:a), Object(:a2; scale=:Leaf, parent=:a)),
+        object_overrides=(Override(object=:a2, application=:growth,
+            model=Growth(oftype(rate, separate ? 7 : 3), trace)),))
+    b = ObjectInstance(:b, template; root=Object(:b; scale=:Plant, parent=:scene),
+        objects=(Object(:b1; scale=:Leaf, parent=:b),),
+        overrides=(growth=Growth(rate, trace),))
+    return CompositeModel(Object(:scene; scale=:Scene), a, b;
+        applications=(ModelSpec(PlantTotal(); name=:total, on=One(scale=:Scene),
+            inputs=(increments=Many(scale=:Leaf, within=Subtree(), var=:growth),)),),
+        environment=[(duration=Hour(1), T=t) for t in (1f0, 2f0)])
+end
+
+@testset "Share a kernel across independent instances without merging outputs" begin
+    reference = run!(pooled_scene(Trace()); steps=2, outputs=:all)
+    for executor in (PSE.GPU(), PSE.Auto(min_batch_size=3))
+        trace = Trace()
+        sim = run!(pooled_scene(trace); steps=2, outputs=:all, executor, performance=true)
+        @test trace == fill((:gpu, [:a1, :a2, :b1]), 2)
+        @test PSE.Advanced.runtime_performance(sim).counts[:scheduled_gpu_batches] == 2
+        @test final_state(sim, :scene).total == 27
+        @test isequal(collect_outputs(sim; sink=nothing), collect_outputs(reference; sink=nothing))
+    end
+    for (executor, rate, separate, backend) in (
+        (PSE.GPU(), 6f0, false, :gpu),  # different application keys
+        (PSE.GPU(), 4f0, true, :gpu),   # one override has a different key
+        (PSE.CPU(), 4f0, false, :cpu),  # only the GPU method opts in
+        (PSE.Auto(min_batch_size=4), 4f0, false, :cpu),
+        (PSE.GPU(), 4.0, false, :cpu),  # device method declines Float64
+    )
+        trace = Trace()
+        sim = run!(pooled_scene(trace; rate, separate); steps=2, outputs=:all, executor)
+        @test trace == repeat([(backend, [:a1, :a2]), (backend, [:b1])], 2)
+        baseline = run!(pooled_scene(Trace(); rate, separate); steps=2, outputs=:all)
+        @test isequal(collect_outputs(sim; sink=nothing), collect_outputs(baseline; sink=nothing))
+    end
+end
+
+PSE.@process "batch_signal" verbose=false
+struct Signal <: AbstractBatch_SignalModel
+    sizes::Vector{Int}
+end
+PSE.inputs_(::Signal) = (input=Default(1.),)
+PSE.outputs_(::Signal) = (output=0.,)
+PSE.batch_key(::Signal, ::PSE.CPU) = :signal
+
+function PSE.run!(::Signal, status, env, constants, context)
+    status.output = status.input + 1
+    return nothing
+end
+function PSE.run_batch!(batch::PSE.ModelBatch{Signal}, ::PSE.CPU)
+    push!(first(batch).model.sizes, length(batch))
+    for row in batch
+        PSE.run!(row.model, row.status, row.environment, row.constants, row.context)
+    end
+    return nothing
+end
+
+@testset "A shared key respects ordering and live status reads" begin
+    for (bindings, expected_sizes, result) in (
+        (NamedTuple(), [2], 2.),
+        ((input=One(id=:a, within=SceneScope(), application=:producer, var=:output),), [1, 1], 3.),
+        ((input=One(id=:a, within=SceneScope(), from_status=true, var=:output),), [1, 1], 3.),
+    )
+        sizes = Int[]
+        scene = CompositeModel(Object(:a; scale=:Leaf), Object(:b; scale=:Leaf);
+            applications=(
+                ModelSpec(Signal(sizes); name=:producer, on=One(id=:a)),
+                ModelSpec(Signal(sizes); name=:consumer, on=One(id=:b), inputs=bindings),
+            ), environment=(duration=Hour(1),))
+        sim = run!(scene; executor=PSE.CPU())
+        @test sizes == expected_sizes
+        @test final_state(sim, :b).output == result
+    end
+end
+
 function growing_scene(trace; rate=2.0f0)
     return CompositeModel(Object(:first; scale=:Leaf);
         applications=(ModelSpec(Growth(rate, trace); name=:growth, on=Many(scale=:Leaf)),),

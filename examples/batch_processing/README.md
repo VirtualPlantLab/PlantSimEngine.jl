@@ -15,7 +15,7 @@ of 0.125 m². A downstream model multiplies the rate by this area.
 | --- | --- | --- | --- |
 | Default | 2 scalar calls | 2 scalar calls | 1 scalar call |
 | `executor=PlantSimEngine.CPU()` | 1 batch of 2 | 1 batch of 2 | 1 scalar call |
-| `executor=PlantSimEngine.GPU()` with Metal | 1 batch of 2 | 1 batch of 2 | 1 scalar call |
+| `executor=PlantSimEngine.GPU()` with Metal | 1 shared batch of 4 | same batch | 1 scalar call |
 
 The scripts return the call log and check the five leaf uptake rates against
 `(0.5, 2, 0.5, 1, 2)` μmol CO₂ s⁻¹. Each cacao instance has its own application.
@@ -35,8 +35,8 @@ include("metal.jl")
 ```
 
 [The Metal implementation](metal.jl) copies light and capacity to the device,
-runs one kernel per cacao batch, synchronizes, and writes the results to the
-same rows. It checks that both `GPU()` and `Auto(min_batch_size=2)` actually
+runs one kernel for the four cacao leaves, synchronizes, and writes the results to the
+same rows. It checks that both `GPU()` and `Auto(min_batch_size=4)` actually
 launch Metal kernels. A second check compares two steps of output history
 for 131 leaves, including a parameter override on one leaf and a partially
 filled final workgroup. These examples test dispatch and numerical agreement.

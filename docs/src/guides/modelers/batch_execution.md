@@ -63,7 +63,7 @@ function PSE.run_batch!(batch::PSE.ModelBatch{<:CappedResponse}, ::PSE.CPU)
 end
 ```
 
-A batch contains independent targets of **one application** with a common
+By default, a batch contains independent targets of one application with a common
 compiled target type. One application may produce several batches. Instances
 keep distinct application names even if they use the same model. Each row gives
 you the resolved `model`, `object_id`, `status`, `environment`, `constants` and
@@ -80,6 +80,28 @@ the same batch methods. Each row can use its own `run_call!` or `call_model`.
 The original publication rules still apply, including unpublished trials and
 [`evaluate_call!`](@ref) followed by [`accept_call!`](@ref). Singular calls,
 individual targets and initializers keep their scalar execution.
+
+## Share a GPU launch between plants
+
+The two cacao plants keep their own applications and output histories.
+Their light response reads only the inputs and capacity of each leaf.
+The model author can let these applications share one GPU launch.
+
+```julia
+PSE.batch_key(::CappedResponse, ::PSE.GPU) = :capped_rate
+```
+
+With this method, `PSE.Auto(min_batch_size=4)` can send all four cacao
+leaves to the GPU together. Without it, each pair falls below the threshold.
+The CPU method still runs once per plant. No changes to the templates or
+`ModelSpec` declarations are needed.
+
+Return a common key only when processing the rows together preserves the
+result, including any effects of preparing their inputs. Use different keys
+for incompatible configurations. The default `nothing` keeps applications
+separate. PlantSimEngine only considers consecutive scheduled applications
+with disjoint objects, compatible types and no dependencies between them.
+Applications with hard calls keep their own batches.
 
 ## Add a device method
 

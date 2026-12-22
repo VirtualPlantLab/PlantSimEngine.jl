@@ -45,6 +45,7 @@ Use the qualified names `PlantSimEngine.CPU`, `PlantSimEngine.GPU` and
 `PlantSimEngine.Auto` for [batch execution](../guides/modelers/batch_execution.md).
 Model packages can extend `PlantSimEngine.run_batch!` and
 `PlantSimEngine.batch_available` on a `PlantSimEngine.ModelBatch`.
+Use `PlantSimEngine.batch_key` to opt into sharing a batch across applications.
 
 - Running and advancing a simulation: `run!`, `continue!`, `step!`, `Simulation`, `current_step`,
   `runtime_model`, `final_state`.

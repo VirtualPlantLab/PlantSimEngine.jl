@@ -3208,6 +3208,24 @@ end
     performance::Union{Nothing,RuntimePerformanceCounters}=nothing,
 )
     batch_time = float(time)
+    shared_environment = _prepare_batch_environment_and_contexts!(
+        batch, compiled, env_bindings, time, constants, temporal_streams, output_retention, performance)
+    return _run_model_execution_batch_targets!(
+        batch,
+        compiled,
+        env_bindings,
+        batch_time,
+        constants,
+        temporal_streams,
+        output_retention,
+        shared_environment,
+        performance,
+    )
+end
+
+@inline function _prepare_batch_environment_and_contexts!(
+    batch, compiled, env_bindings, time, constants, temporal_streams, output_retention, performance,
+)
     started_at = _runtime_performance_start(performance)
     shared_environment = _model_execution_batch_environment(
         batch.environment_provider,
@@ -3222,20 +3240,10 @@ end
         env_bindings,
         temporal_streams,
         output_retention,
-        batch_time,
+        float(time),
         constants,
     )
-    return _run_model_execution_batch_targets!(
-        batch,
-        compiled,
-        env_bindings,
-        batch_time,
-        constants,
-        temporal_streams,
-        output_retention,
-        shared_environment,
-        performance,
-    )
+    return shared_environment
 end
 
 # Weather sampling may return different row schemas. Cross that dispatch
@@ -7840,11 +7848,26 @@ function _run_model_execution_step!(simulation::Simulation, step::Integer)
     )
     completed_applications = nothing
     completed_schedule_entry = 0
-    for entry_index in due_entry_indices
-        schedule_entry = schedule_plan.entries[entry_index]
-        _with_metadata_entry(_run_model_execution_group!,
-            simulation.execution_plan.groups_by_application_slot, schedule_entry.application_slot,
-            simulation, simulation.performance) || continue
+    position = firstindex(due_entry_indices)
+    scan_from = position
+    executor = simulation.temporal_streams.executor
+    while position <= lastindex(due_entry_indices)
+        pooled = false
+        if !isnothing(executor) && position >= scan_from
+            pooled, through = _run_scheduled_pool!(executor,
+                simulation, schedule_plan, due_entry_indices, position)
+            # A suffix of an undersized run cannot meet Auto's threshold either.
+            scan_from = through + 1
+            pooled && (position = through)
+        end
+        entry_index = due_entry_indices[position]
+        position += 1
+        if !pooled
+            schedule_entry = schedule_plan.entries[entry_index]
+            _with_metadata_entry(_run_model_execution_group!,
+                simulation.execution_plan.groups_by_application_slot, schedule_entry.application_slot,
+                simulation, simulation.performance) || continue
+        end
 
         if simulation.execution_plan.topology isa FixedExecution
             _refresh_timeline!(simulation, simulation.execution_plan.topology)
@@ -7876,6 +7899,7 @@ function _run_model_execution_step!(simulation::Simulation, step::Integer)
         end
         lifecycle = _pending_output_request_lifecycle_delta(simulation.model)
         _refresh_simulation_runtime!(simulation)
+        scan_from = position
         _refresh_output_request_targets!(
             simulation,
             lifecycle,

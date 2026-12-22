@@ -10,6 +10,9 @@ using KernelAbstractions: @kernel, @index
     @inbounds output[i] = capped_rate(light[i], capacity[i])
 end
 
+# Each leaf depends only on its own inputs and parameters. Cacao plants
+# may therefore share one launch even when their capacities differ.
+PSE.batch_key(::CappedResponse, ::PSE.GPU) = :capped_rate
 PSE.batch_available(::PSE.ModelBatch{<:CappedResponse}, ::PSE.GPU) = Metal.functional()
 
 function PSE.run_batch!(batch::PSE.ModelBatch{<:CappedResponse}, ::PSE.GPU)
@@ -56,10 +59,10 @@ function check()
     Metal.functional() || error("This example requires a functional Metal device.")
     scalar = simulate()
     gpu = simulate(; executor=PSE.GPU())
-    auto = simulate(; executor=PSE.Auto(min_batch_size=2))
+    auto = simulate(; executor=PSE.Auto(min_batch_size=4))
     @assert gpu.uptake == auto.uptake == scalar.uptake
     for result in (gpu, auto)
-        @assert count(==((:metal, 2)), result.log) == 2
+        @assert count(==((:metal, 4)), result.log) == 1
         @assert last(result.log) == (:uptake_cpu, 5)
     end
     return (; scalar, gpu, auto, workgroups=check_workgroups())
