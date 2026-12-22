@@ -146,10 +146,12 @@ end
 ```
 
 A scheduled batch keeps one workspace in its simulation. A change of key,
-row type or length triggers a new allocation. Pooled applications and manual
-calls get temporary buffers. Refill the inputs every time. Growth or removal
-can change which objects occupy the same slots. Keep all status, context and
-trial references local to the current invocation.
+row type, length or runtime bindings triggers a new allocation. Growth or
+removal can replace objects even when the batch size stays constant. Pooled
+applications and manual calls get temporary buffers. You can keep converted
+immutable model parameters in the workspace. Refill the inputs every time,
+including weather and values provided by other models. Keep all status,
+context and trial references local to the current invocation.
 
 ## Compile the same model for a device
 
@@ -191,12 +193,48 @@ Julia specializes the kernel on the concrete models. Two leaves can have
 different parameter values in the same launch. Group different concrete
 trees into separate launches.
 
-Use `PSE.local_trial(row.context, :photosynthesis)` on the host and then
-`PSE.local_trial(photo_trial, :stomatal_conductance)` for the next child.
-Each view provides the resolved `model` and `status`. Decline the batch if a
-required view is `nothing` or if the model needs a different input binding.
-Call `PSE.record_trial!` once per executed child on the host after validating
-all results and before updating the live statuses.
+Inside `run_batch!`, request the local calls in order. Each row gives you the
+two child models and their live inputs.
+
+```julia
+trials = PSE.local_trials(batch, (:photosynthesis, :stomatal_conductance))
+isnothing(trials) && return PSE.BatchUnavailable()
+photo, law = trials[1]
+photo.model, law.model, photo.status.aPPFD
+```
+
+The scheduler already knows which object each call targets. On first use
+the engine checks that the two calls can share local state. A scheduled
+batch reuses the resulting links across steps. A change to the bindings
+invalidates the links and the workspace together. Manual batches and
+pooled applications prepare the links for each invocation.
+
+When every row has executed the whole chain, validate all results, then
+call `PSE.record_trials!(trials)` once before updating live statuses.
+This tells the engine which evaluations are out of date. To inspect an
+individual call, use `PSE.local_trial(row.context, :photosynthesis)` and
+`PSE.record_trial!` for each executed child instead.
+
+### Keep model parameters on the device
+
+A model package can use a custom kernel to keep a vector of model trees
+on the device while updating a smaller array of inputs. Use
+`PSE.kernel_step!` with private storage inside the kernel. For example,
+when every leaf shares the same weather and `initial` contains all typed
+status fields, one work item can supply its own irradiance.
+
+```julia
+@kernel function canopy!(out, trees, light, initial, weather, constants)
+    storage = @private typeof(initial) (1,)
+    i = @index(Global, Linear)
+    state = merge(initial, (; aPPFD=light[i]))
+    out[i] = PSE.kernel_step!(storage, trees[i], state, weather, constants, Val((:A,)))
+end
+```
+
+For spatial weather, supply the sample for the current leaf. Once the device
+has finished, copy the requested fields back to the corresponding rows.
+The model author remains responsible for all declared outputs.
 
 !!! compat "Experimental model kernels"
     The device context supports local unpublished calls with an explicit

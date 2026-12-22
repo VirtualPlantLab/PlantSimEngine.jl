@@ -73,10 +73,20 @@ state. Include a typed initial value for every written field. Use
 """
 @inline function kernel_step(tree::KernelModel, initial::NamedTuple, environment, constants,
     ::Val{names}) where {names}
-    return _kernel_step!(Ref(initial), tree, initial, environment, constants, Val(names))
+    return kernel_step!(Ref(initial), tree, initial, environment, constants, Val(names))
 end
 
-@inline function _kernel_step!(storage, tree, initial, environment, constants, ::Val{names}) where {names}
+"""
+    PlantSimEngine.kernel_step!(storage, tree, initial, environment, constants, Val(outputs))
+
+Execute [`kernel_step`](@ref) inside a custom kernel with its own data layout.
+Pass a private, one-element buffer whose element type matches `initial`,
+for example `@private typeof(initial) (1,)` with KernelAbstractions. Each
+work item must have its own buffer. The initial state replaces its contents.
+"""
+@inline function kernel_step!(storage, tree::KernelModel, initial::NamedTuple, environment, constants,
+    ::Val{names}) where {names}
+    @boundscheck storage isa Ref || checkbounds(storage, 1)
     status = _KernelSlot(storage)
     _write_slot!(status, initial)
     _run_kernel_model!(tree, status, environment, constants)

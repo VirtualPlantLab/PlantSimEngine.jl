@@ -50,8 +50,11 @@ Use `PlantSimEngine.batch_key` to opt into sharing a batch across applications.
 `PlantSimEngine.batch_workspace!` provides reusable scratch buffers for a scheduled batch.
 The experimental `PlantSimEngine.KernelModel`, `PlantSimEngine.kernel_step` and
 `PlantSimEngine.run_kernel!` reuse scalar model methods on independent rows.
-Inspect local calls with `PlantSimEngine.local_trial` and record their
-execution with `PlantSimEngine.record_trial!`.
+Use `PlantSimEngine.kernel_step!` for private storage in a custom kernel.
+Inspect a local call with `PlantSimEngine.local_trial` and record its
+execution with `PlantSimEngine.record_trial!`. To reuse a chain of local
+calls across steps, use `PlantSimEngine.local_trials` and
+`PlantSimEngine.record_trials!` inside the batch method.
 
 - Running and advancing a simulation: `run!`, `continue!`, `step!`, `Simulation`, `current_step`,
   `runtime_model`, `final_state`.

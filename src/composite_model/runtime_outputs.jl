@@ -1173,6 +1173,7 @@ mutable struct ExecutionBatchContextState
     compiled::Any
     environment_bindings::Any
     workspace::Any
+    local_trials::Any
 end
 
 struct CompiledExecutionBatch{A,T<:AbstractVector,MP,OP} <: AbstractExecutionBatch
@@ -1193,7 +1194,7 @@ CompiledExecutionBatch(
     targets,
     environment_provider,
     output_publication,
-    ExecutionBatchContextState(nothing, nothing, nothing),
+    ExecutionBatchContextState(nothing, nothing, nothing, nothing),
 )
 
 mutable struct CompiledApplicationExecutionGroup{A,B,M<:ExecutionCohortMembership}
@@ -3076,6 +3077,7 @@ function _synchronize_model_execution_batch_contexts!(
     state.compiled = compiled
     state.environment_bindings = environment_bindings
     state.workspace = nothing
+    state.local_trials = nothing
     return nothing
 end
 

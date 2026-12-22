@@ -58,6 +58,8 @@ end
         @test isbits(model)
         output = @inferred PSE.kernel_step(model, initial, climate, nothing, names)
         @test output === (count=Int32(2), value=expected)
+        @test PSE.kernel_step!([initial], model, initial, climate, nothing, names) === output
+        @test_throws BoundsError PSE.kernel_step!(typeof(initial)[], model, initial, climate, nothing, names)
         @test initial === (value=0f0, count=Int32(0))
     end
     # Exercise the generic launch in CI using the KernelAbstractions CPU backend.
@@ -98,6 +100,70 @@ end
     current = PSE.local_trial(capture[], :response)
     @test !isnothing(current)
     @test PSE.local_trial(current, :factor).model === Factor(2f0)
+end
+
+const trial_ids = UInt[]
+
+function PSE.run_batch!(batch::PSE.ModelBatch{Balance}, ::PSE.CPU)
+    if isempty(trial_ids)
+        @test isnothing(PSE.local_trials(batch, (:response, :missing)))
+    end
+    trials = PSE.local_trials(batch, (:response, :factor))
+    @test length(trials) == length(batch)
+    # Keep only an identity token. The engine owns all trial handles.
+    push!(trial_ids, objectid(trials))
+    results = map(batch, trials) do row, path
+        response, factor = path
+        @test response.model isa Response
+        @test response.status.value == factor.status.value == row.status.value
+        initial = (value=factor.status.value, count=row.status.count)
+        PSE.kernel_step(tree(factor.model), initial, row.environment, row.constants,
+            Val((:count, :value)))
+    end
+    # The fused execution invalidates both ordinary call owners exactly once.
+    stamps = map(batch) do row
+        response = only(call_targets(row.context, :response))
+        factor = only(call_targets(response.context_cache.default, :factor))
+        (response.context_cache.execution_stamp, factor.context_cache.execution_stamp)
+    end
+    before = map(pair -> getindex.(pair), stamps)
+    PSE.record_trials!(trials)
+    for (pair, previous) in zip(stamps, before)
+        @test getindex.(pair) == previous .+ 1
+    end
+    for (row, result) in zip(batch, results)
+        row.status.value = result.value
+        row.status.count = result.count
+    end
+    return nothing
+end
+
+@testset "Scheduled local trials reuse links and follow live objects" begin
+    scene = CompositeModel(Object(:a; scale=:Leaf), Object(:b; scale=:Leaf);
+        applications=(
+            ModelSpec(Balance(); name=:balance, on=Many(scale=:Leaf),
+                calls=(response=One(within=Self(), application=:response),)),
+            ModelSpec(Response(); name=:response, on=Many(scale=:Leaf),
+                calls=(factor=One(within=Self(), application=:factor),)),
+            ModelSpec(Factor(2f0); name=:factor, on=Many(scale=:Leaf)),
+        ), environment=(T=3f0, duration=Hour(1)))
+    sim = run!(scene; executor=PSE.CPU(), outputs=:all)
+    model_status(scene, :a).value = 100f0
+    continue!(sim)
+    @test length(trial_ids) == 2
+    @test trial_ids[1] == trial_ids[2]
+    @test final_state(sim, :a).value == 116f0
+    @test final_state(sim, :b).value == 32f0
+
+    remove_object!(scene, :a)
+    register_object!(scene, Object(:c; scale=:Leaf))
+    continue!(sim; steps=2)
+    @test length(trial_ids) == 4
+    @test trial_ids[3] == trial_ids[4]
+    @test final_state(sim, :b).value == 64f0
+    @test final_state(sim, :c).value == 32f0
+    @test last.(outputs(sim)[(:balance, ObjectId(:a), :value)]) == Float32[16, 116]
+    @test last.(outputs(sim)[(:balance, ObjectId(:c), :value)]) == Float32[16, 32]
 end
 
 end

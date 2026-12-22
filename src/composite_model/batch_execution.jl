@@ -51,14 +51,21 @@ Base.size(batch::ModelBatch) = size(batch.rows)
 Base.IndexStyle(::Type{<:ModelBatch}) = IndexLinear()
 Base.getindex(batch::ModelBatch, i::Int) = batch.rows[i]
 
+# Owner identity is checked when synchronizing the scheduled batch. An
+# in-place lifecycle refresh can preserve both that identity and row count.
+function _batch_signature(batch, key)
+    model = first(batch).context.compiled.model
+    return (eltype(batch), length(batch), model.revision, model.runtime_revision, key)
+end
+
 """
     PlantSimEngine.batch_workspace!(allocate, batch::ModelBatch, key)
 
 Request reusable scratch storage inside `run_batch!`. For a scheduled batch
 from one application, retain one workspace in the simulation. A new key
 replaces it. Include the backend, device and array layout in the key. The
-row type and length are checked automatically. Manual calls and pools of
-applications allocate temporary storage.
+engine checks the row type, length and model revisions automatically.
+Manual calls and pools of applications allocate temporary storage.
 
 Always fill inputs from the current rows, even if the workspace was reused.
 A row may refer to a different object or model after a lifecycle change.
@@ -67,7 +74,7 @@ Never store statuses, contexts or local trial views here.
 function batch_workspace!(allocate::F, batch::ModelBatch, key) where {F}
     state = batch.owner
     isnothing(state) && return allocate()
-    signature = (eltype(batch), length(batch), key)
+    signature = _batch_signature(batch, key)
     cached = state.workspace
     if isnothing(cached) || !isequal(cached.signature, signature)
         cached = (; signature, buffers=allocate())

@@ -11,7 +11,7 @@ using KernelAbstractions: @kernel, @index, @private
     i = @index(Global, Linear)
     @inbounds begin
         row = rows[i]
-        outputs[i] = PSE._kernel_step!(storage, row.model, row.status, row.environment, constants, names)
+        outputs[i] = PSE.kernel_step!(storage, row.model, row.status, row.environment, constants, names)
     end
 end
 
