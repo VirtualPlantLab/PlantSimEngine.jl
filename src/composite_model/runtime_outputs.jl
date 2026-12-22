@@ -1474,6 +1474,7 @@ mutable struct Simulation{S,CS,EB,EP,OR,TS,DT,R,C,P}
     performance::P
 end
 
+include("batch_execution.jl")
 include("execution_batch_schemas.jl")
 include("execution_extension_intents.jl")
 
@@ -3076,7 +3077,7 @@ function _synchronize_model_execution_batch_contexts!(
     return nothing
 end
 
-@inline function _run_model_execution_target!(
+@inline function _prepare_scheduled_target!(
     compiled::CompiledCompositeModel,
     env_bindings::CompiledEnvironmentBindings,
     application::CompiledModelApplication,
@@ -3086,7 +3087,6 @@ end
     temporal_streams,
     output_retention,
     sampled_environment,
-    publish_outputs::Bool,
     performance::Union{Nothing,RuntimePerformanceCounters}=nothing,
 )
     started_at = _runtime_performance_start(performance)
@@ -3131,6 +3131,25 @@ end
             _NO_ENVIRONMENT_OVERRIDE,
         )
     end
+    return status, environment_value, context
+end
+
+@inline function _run_model_execution_target!(
+    compiled::CompiledCompositeModel,
+    env_bindings::CompiledEnvironmentBindings,
+    application::CompiledModelApplication,
+    target::CompiledExecutionTarget,
+    time::Real,
+    constants,
+    temporal_streams,
+    output_retention,
+    sampled_environment,
+    publish_outputs::Bool,
+    performance::Union{Nothing,RuntimePerformanceCounters}=nothing,
+)
+    status, environment_value, context = _prepare_scheduled_target!(
+        compiled, env_bindings, application, target, time, constants,
+        temporal_streams, output_retention, sampled_environment, performance)
     started_at = _runtime_performance_start(performance)
     run!(target.model, status, environment_value, constants, context)
     _runtime_performance_finish!(performance, :scientific_kernel_execution, started_at)
@@ -3232,6 +3251,11 @@ end
     shared_environment,
     performance::Union{Nothing,RuntimePerformanceCounters},
 )
+    executor = _batch_executor(temporal_streams, batch)
+    if !isnothing(executor)
+        return _execute_scheduled_batch!(executor, batch, compiled, env_bindings, time,
+            constants, temporal_streams, output_retention, shared_environment, performance)
+    end
     publish_outputs = batch.output_publication.enabled
     for target in batch.targets
         _run_model_execution_target!(
@@ -7006,7 +7030,7 @@ end
     return target
 end
 
-@inline function _run_compiled_call_target!(
+@inline function _prepare_call_batch_row!(
     targets::CallTargets,
     application::CompiledModelApplication,
     target::CompiledExecutionTarget,
@@ -7014,6 +7038,7 @@ end
     sampled_environment,
     environment,
     frame,
+    acquired::Bool=true,
 )
     cache = target.call_context_cache
     _record_call_execution!(cache, frame)
@@ -7034,30 +7059,45 @@ end
         environment,
     ) : sampled_environment
     publication_allowed = publish && targets.publication_allowed
+    # The compiled bulk target already owns this typed default context.
+    # Preserve its original preparation path, with the same lease as the
+    # transient cache; materialized views still check captured metadata.
+    context = if acquired && target.context isa RunContext &&
+                 typeof(target.context.environment) === typeof(environment)
+        _prepare_model_execution_context!(
+            target.context, targets.compiled, targets.environment_bindings,
+            application, target.object_id, target.bound_inputs, target.output_targets,
+            target.call_bindings,
+            targets.temporal_streams, targets.output_retention, targets.time,
+            targets.constants, publication_allowed, environment,
+        )
+    else
+        _prepare_cached_call_context!(
+            cache, acquired, targets.compiled, targets.environment_bindings,
+            application, target.object_id, target.bound_inputs, target.output_targets,
+            target.call_bindings,
+            targets.temporal_streams, targets.output_retention, targets.time,
+            targets.constants, publication_allowed, environment,
+        )
+    end
+    return environment_value, context
+end
+
+@inline function _run_compiled_call_target!(
+    targets::CallTargets,
+    application::CompiledModelApplication,
+    target::CompiledExecutionTarget,
+    publish::Bool,
+    sampled_environment,
+    environment,
+    frame,
+)
+    cache = target.call_context_cache
     acquired = !cache.in_use
     acquired && (cache.in_use = true)
     try
-        # The compiled bulk target already owns this typed default context.
-        # Preserve its original preparation path, with the same lease as the
-        # transient cache; materialized views still check captured metadata.
-        context = if acquired && target.context isa RunContext &&
-                     typeof(target.context.environment) === typeof(environment)
-            _prepare_model_execution_context!(
-                target.context, targets.compiled, targets.environment_bindings,
-                application, target.object_id, target.bound_inputs, target.output_targets,
-                target.call_bindings,
-                targets.temporal_streams, targets.output_retention, targets.time,
-                targets.constants, publication_allowed, environment,
-            )
-        else
-            _prepare_cached_call_context!(
-                cache, acquired, targets.compiled, targets.environment_bindings,
-                application, target.object_id, target.bound_inputs, target.output_targets,
-                target.call_bindings,
-                targets.temporal_streams, targets.output_retention, targets.time,
-                targets.constants, publication_allowed, environment,
-            )
-        end
+        environment_value, context = _prepare_call_batch_row!(
+            targets, application, target, publish, sampled_environment, environment, frame, acquired)
         _run_cached_call_kernel!(target, environment_value, context, frame)
     finally
         acquired && (cache.in_use = false)
@@ -7073,6 +7113,12 @@ end
     environment,
     frame,
 )
+    if targets.binding.multiplicity === :many
+        executor = _batch_executor(targets.temporal_streams, batch)
+        if !isnothing(executor) && !any(t -> t.call_context_cache.in_use, batch.targets)
+            return _execute_call_batch!(executor, targets, batch, publish, sampled_environment, environment, frame)
+        end
+    end
     for target in batch.targets
         _run_compiled_call_target!(
             targets,
@@ -8294,7 +8340,7 @@ function _refresh_output_request_targets!(simulation::Simulation, lifecycle=noth
 end
 
 """
-    run!(model; steps=1, constants=Constants(), outputs=:none, performance=false)
+    run!(model; steps=1, constants=Constants(), outputs=:none, performance=false, executor=nothing)
 
 Run a fresh simulation timeline while mutating object status in `model`.
 Choose `outputs=:none`, `outputs=:all`, one [`OutputRequest`](@ref), or a
@@ -8302,6 +8348,11 @@ vector of requests. Use [`continue!`](@ref) on the returned
 [`Simulation`](@ref) to advance without resetting time. Set
 `performance=true` to record coarse compiler/runtime timing and work counters
 for diagnostics and performance regression tests.
+
+By default, call the ordinary scalar kernel for each object. Pass
+`executor=PlantSimEngine.CPU()`, `PlantSimEngine.GPU()` or `PlantSimEngine.Auto()`
+to opt in to [`run_batch!`](@ref) methods on supported scheduled and `Many` call
+targets. The choice persists across `continue!` and `step!`.
 """
 function run!(
     model::CompositeModel;
@@ -8309,8 +8360,9 @@ function run!(
     constants=PlantMeteo.Constants(),
     outputs=:none,
     performance::Bool=false,
+    executor::Union{Nothing,BatchExecutor}=nothing,
 )
-    simulation = _prepare_simulation!(model; steps, constants, outputs, performance)
+    simulation = _prepare_simulation!(model; steps, constants, outputs, performance, executor)
     return _continue_scene!(simulation, steps)
 end
 
@@ -8320,6 +8372,7 @@ function _prepare_simulation!(
     constants,
     outputs,
     performance::Bool=false,
+    executor::Union{Nothing,BatchExecutor}=nothing,
     environment_schema=_environment_schema(getfield(model, :environment_binding_cache)),
     input_binding_storage=nothing,
     status_view_schema=nothing,
@@ -8430,7 +8483,7 @@ function _prepare_simulation!(
         started_at,
     )
     # The simulation owns its history directory; ordinary execution keeps Any.
-    temporal_streams = RuntimeStorage(Dict{Tuple{Symbol,ObjectId,Symbol},H}(), model.registry.objects)
+    temporal_streams = RuntimeStorage(Dict{Tuple{Symbol,ObjectId,Symbol},H}(), model.registry.objects, executor)
     _initialize_model_output_streams!(
         temporal_streams,
         compiled,

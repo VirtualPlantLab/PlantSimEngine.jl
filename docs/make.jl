@@ -88,6 +88,7 @@ makedocs(;
             "Model compatibility and replacement" => "step_by_step/model_switching.md",
             "Read weather and set time steps" => "journeys/modelers/environment_and_cadence.md",
             "Call another model" => "journeys/modelers/hard_dependencies.md",
+            "Run models in batches" => "guides/modelers/batch_execution.md",
             "Models that remember values" => "guides/modelers/stateful_models.md",
         ],
         "Environment and time" => [

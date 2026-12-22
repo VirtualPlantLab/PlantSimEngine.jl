@@ -114,6 +114,8 @@ const TEST_GROUPS = (
         "test-model-source-compilation.jl",
     ),
     "Composite model hard calls" => (
+        "test-model-batch-execution.jl",
+        "test-model-batch-calls.jl",
         "test-model-hard-calls.jl",
     ),
     "Accepted call evaluations" => (

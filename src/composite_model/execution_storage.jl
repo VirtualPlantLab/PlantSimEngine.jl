@@ -11,24 +11,25 @@ Stream values retain the existing dictionary interface. Execution cohorts share
 that lifetime, rather than the model's reusable structural plan, so a fresh run
 cannot replace another simulation's targets or call-context leases.
 """
-struct RuntimeStorage{K,V,D<:AbstractDict{K,V},S<:ExecutionCohortStore,T<:ExecutionTopology} <: AbstractDict{K,V}
+struct RuntimeStorage{K,V,D<:AbstractDict{K,V},S<:ExecutionCohortStore,T<:ExecutionTopology,E} <: AbstractDict{K,V}
     streams::D
     cohorts::S
     topology::T
+    executor::E
 end
 
 const FixedRuntimeStorage = RuntimeStorage{K,V,D,S,T} where {K,V,D,S,T<:FixedExecution}
 RuntimeStorage(streams::AbstractDict, cohorts::ExecutionCohortStore) =
-    RuntimeStorage(streams, cohorts, DynamicExecution())
+    RuntimeStorage(streams, cohorts, DynamicExecution(), nothing)
 RuntimeStorage(streams::AbstractDict) = RuntimeStorage(streams, ExecutionCohortStore())
-RuntimeStorage(streams::AbstractDict, registry::ObjectFamilyStore) =
-    RuntimeStorage(streams, ExecutionCohortStore(registry))
+RuntimeStorage(streams::AbstractDict, registry::ObjectFamilyStore, executor=nothing) =
+    RuntimeStorage(streams, ExecutionCohortStore(registry), DynamicExecution(), executor)
 
 # No new producers can appear once the scene is closed. Keep the existing
 # history objects and cohorts, and narrow just their lookup directory.
 function _fixed_runtime_storage(storage::RuntimeStorage{K}, topology::FixedExecution) where {K}
     histories = unique(typeof(stream) for stream in values(storage))
-    return RuntimeStorage(Dict{K,Union{histories...}}(storage.streams), storage.cohorts, topology)
+    return RuntimeStorage(Dict{K,Union{histories...}}(storage.streams), storage.cohorts, topology, storage.executor)
 end
 
 Base.length(storage::RuntimeStorage) = length(storage.streams)
@@ -48,8 +49,8 @@ Base.get!(default::Union{Function,Type}, storage::RuntimeStorage, key) =
     get!(() -> _runtime_storage_history(storage, default()), storage.streams, key)
 Base.delete!(storage::RuntimeStorage, key) = (delete!(storage.streams, key); storage)
 Base.empty!(storage::RuntimeStorage) = (empty!(storage.streams); storage)
-Base.empty(storage::RuntimeStorage) = RuntimeStorage(empty(storage.streams), typeof(storage.cohorts)(), storage.topology)
-Base.copy(storage::RuntimeStorage) = RuntimeStorage(copy(storage.streams), typeof(storage.cohorts)(), storage.topology)
+Base.empty(storage::RuntimeStorage) = RuntimeStorage(empty(storage.streams), typeof(storage.cohorts)(), storage.topology, storage.executor)
+Base.copy(storage::RuntimeStorage) = RuntimeStorage(copy(storage.streams), typeof(storage.cohorts)(), storage.topology, storage.executor)
 Base.keys(storage::RuntimeStorage) = keys(storage.streams)
 Base.values(storage::RuntimeStorage) = values(storage.streams)
 Base.pairs(storage::RuntimeStorage) = pairs(storage.streams)

@@ -680,7 +680,8 @@ function _prepare_execution_batch_schemas(simulation::Simulation, schemas::Named
         !cache.in_use && isnothing(cache.evaluation) && iszero(cache.execution_stamp[]) ||
             throw(ArgumentError("Execution schemas cannot replace a used or leased timeline."))
     end
-    storage = RuntimeStorage(simulation.temporal_streams.streams, simulation.model.registry.objects)
+    storage = RuntimeStorage(simulation.temporal_streams.streams, simulation.model.registry.objects,
+        simulation.temporal_streams.executor)
     plan = compile_model_execution_plan(simulation.compiled,simulation.environment_bindings,
         storage,simulation.output_retention,simulation.constants; batch_schemas=schemas)
     closed_groups = Tuple(plan.groups)
