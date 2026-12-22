@@ -91,6 +91,13 @@ end
     pending = evaluate_call!(ctx, :response; sampled_environment=(T=1f0,))
     PSE.record_trial!(factor)
     @test_throws ArgumentError accept_call!(pending)
+
+    # A barrier can replace the compiled runtime while retaining the leaf.
+    register_object!(scene, Object(:branch; scale=:Branch))
+    continue!(sim)
+    current = PSE.local_trial(capture[], :response)
+    @test !isnothing(current)
+    @test PSE.local_trial(current, :factor).model === Factor(2f0)
 end
 
 end

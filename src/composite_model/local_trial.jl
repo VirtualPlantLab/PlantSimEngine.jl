@@ -1,7 +1,8 @@
 # Keep the host owner for its current child bindings and evaluation stamp.
 # Only the numerical projection of model and status belongs on the device.
-struct LocalTrial{T}
+struct LocalTrial{T,C}
     owner::T
+    context::C
 end
 
 @inline function Base.getproperty(trial::LocalTrial, name::Symbol)
@@ -11,7 +12,7 @@ end
     return getfield(trial, name)
 end
 Base.propertynames(::LocalTrial, private::Bool=false) =
-    private ? (:model, :status, :owner) : (:model, :status)
+    private ? (:model, :status, :owner, :context) : (:model, :status)
 
 """
     PlantSimEngine.local_trial(context, name::Symbol)
@@ -27,7 +28,7 @@ Use the view only on the host. Call [`record_trial!`](@ref) for each trial
 executed by the batch before writing the results to the live status.
 """
 @inline local_trial(parent::LocalTrial, name::Symbol) =
-    local_trial(parent.owner.context, name)
+    local_trial(parent.context, name)
 
 @inline function local_trial(context::RunContext, name::Symbol)
     isempty(context.bound_inputs) || return nothing
@@ -61,10 +62,16 @@ end
     isempty(target.input_bindings) && isempty(target.bound_inputs) &&
         isempty(target.status_view.private_outputs) || return nothing
     target.context isa RunContext || return nothing
-    _call_context_clone_is_current(target.context, context.compiled, context.environment_bindings,
+    # A retained target can have a stale prototype after a lifecycle change.
+    # Ask the normal call cache for the current descendant bindings. This
+    # only prepares a context, without evaluating or stamping the child.
+    trial_context = _prepare_cached_call_context!(
+        target.call_context_cache, true, context.compiled, context.environment_bindings,
         child, target.object_id, target.bound_inputs, target.output_targets, target.call_bindings,
-        context.temporal_streams, context.output_retention, context.constants) || return nothing
-    return LocalTrial(target)
+        context.temporal_streams, context.output_retention, context.time,
+        context.constants, false, context.environment)
+    trial_context isa typeof(target.context) || return nothing
+    return LocalTrial(target, trial_context)
 end
 
 """

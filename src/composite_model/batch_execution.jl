@@ -44,11 +44,37 @@ contexts after returning.
 """
 struct ModelBatch{M,R} <: AbstractVector{R}
     rows::Vector{R}
+    owner::Union{Nothing,ExecutionBatchContextState}
 end
-ModelBatch{M}(rows::Vector{R}) where {M,R} = ModelBatch{M,R}(rows)
+ModelBatch{M}(rows::Vector{R}, owner=nothing) where {M,R} = ModelBatch{M,R}(rows, owner)
 Base.size(batch::ModelBatch) = size(batch.rows)
 Base.IndexStyle(::Type{<:ModelBatch}) = IndexLinear()
 Base.getindex(batch::ModelBatch, i::Int) = batch.rows[i]
+
+"""
+    PlantSimEngine.batch_workspace!(allocate, batch::ModelBatch, key)
+
+Request reusable scratch storage inside `run_batch!`. For a scheduled batch
+from one application, retain one workspace in the simulation. A new key
+replaces it. Include the backend, device and array layout in the key. The
+row type and length are checked automatically. Manual calls and pools of
+applications allocate temporary storage.
+
+Always fill inputs from the current rows, even if the workspace was reused.
+A row may refer to a different object or model after a lifecycle change.
+Never store statuses, contexts or local trial views here.
+"""
+function batch_workspace!(allocate::F, batch::ModelBatch, key) where {F}
+    state = batch.owner
+    isnothing(state) && return allocate()
+    signature = (eltype(batch), length(batch), key)
+    cached = state.workspace
+    if isnothing(cached) || !isequal(cached.signature, signature)
+        cached = (; signature, buffers=allocate())
+        state.workspace = cached
+    end
+    return cached.buffers
+end
 
 """
     PlantSimEngine.run_batch!(batch::PlantSimEngine.ModelBatch{<:MyModel}, executor)
@@ -100,12 +126,12 @@ end
     return (; target.object_id, target.model, status, environment, constants, context)
 end
 
-function _run_prepared_batch!(rows, executor, performance=nothing, segments=nothing)
-    batch = ModelBatch{typeof(first(rows).model)}(rows)
+function _run_prepared_batch!(rows, executor, performance=nothing, segments=nothing, owner=nothing)
+    batch = ModelBatch{typeof(first(rows).model)}(rows, owner)
     if !batch_available(batch, executor)
         if executor isa GPU && applicable(run_batch!, batch, CPU())
             # A GPU key grants no permission to combine applications on CPU.
-            isnothing(segments) && return _run_prepared_batch!(rows, CPU(), performance)
+            isnothing(segments) && return _run_prepared_batch!(rows, CPU(), performance, nothing, owner)
             for segment in segments
                 _run_prepared_batch!(segment, CPU(), performance)
             end
@@ -148,7 +174,7 @@ function _execute_scheduled_batch!(executor, batch, compiled, env_bindings, time
     rows = _prepare_scheduled_rows(batch, compiled, env_bindings, time,
         constants, temporal_streams, output_retention, shared_environment, performance)
     started_at = _runtime_performance_start(performance)
-    _run_prepared_batch!(rows, executor, performance)
+    _run_prepared_batch!(rows, executor, performance, nothing, batch.context_state)
     _runtime_performance_finish!(performance, :scientific_kernel_execution, started_at)
     return _publish_scheduled_batch!(batch, time, performance)
 end

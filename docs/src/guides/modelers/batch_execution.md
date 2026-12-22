@@ -126,6 +126,26 @@ with `call_model(row.context, :name)` for a singular dependency. Returning
 without replaying the rows, because a kernel may already have changed state.
 
 
+## Reuse device buffers
+
+Inside `run_batch!`, ask for scratch space with a key that identifies the
+backend, device and data layout. For example, a CPU method can reuse a vector.
+
+```julia
+inputs = PSE.batch_workspace!(batch, (:cpu, Float32)) do
+    Vector{Float32}(undef, length(batch))
+end
+for (i, row) in enumerate(batch)
+    inputs[i] = row.status.aPPFD
+end
+```
+
+A scheduled batch keeps one workspace in its simulation. A change of key,
+row type or length triggers a new allocation. Pooled applications and manual
+calls get temporary buffers. Refill the inputs every time. Growth or removal
+can change which objects occupy the same slots. Keep all status, context and
+trial references local to the current invocation.
+
 ## Compile the same model for a device
 
 Try one row from the cacao example on the CPU first. The first argument to

@@ -46,6 +46,7 @@ Use the qualified names `PlantSimEngine.CPU`, `PlantSimEngine.GPU` and
 Model packages can extend `PlantSimEngine.run_batch!` and
 `PlantSimEngine.batch_available` on a `PlantSimEngine.ModelBatch`.
 Use `PlantSimEngine.batch_key` to opt into sharing a batch across applications.
+`PlantSimEngine.batch_workspace!` provides reusable scratch buffers for a scheduled batch.
 The experimental `PlantSimEngine.KernelModel`, `PlantSimEngine.kernel_step` and
 `PlantSimEngine.run_kernel!` reuse scalar model methods on independent rows.
 Inspect local calls with `PlantSimEngine.local_trial` and record their

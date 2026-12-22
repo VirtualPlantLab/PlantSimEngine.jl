@@ -1172,6 +1172,7 @@ mutable struct ExecutionBatchContextState
     # state. Hard-call batches deliberately bypass this synchronization cache.
     compiled::Any
     environment_bindings::Any
+    workspace::Any
 end
 
 struct CompiledExecutionBatch{A,T<:AbstractVector,MP,OP} <: AbstractExecutionBatch
@@ -1192,7 +1193,7 @@ CompiledExecutionBatch(
     targets,
     environment_provider,
     output_publication,
-    ExecutionBatchContextState(nothing, nothing),
+    ExecutionBatchContextState(nothing, nothing, nothing),
 )
 
 mutable struct CompiledApplicationExecutionGroup{A,B,M<:ExecutionCohortMembership}
@@ -3074,6 +3075,7 @@ function _synchronize_model_execution_batch_contexts!(
     # complete slow path.
     state.compiled = compiled
     state.environment_bindings = environment_bindings
+    state.workspace = nothing
     return nothing
 end
 

@@ -189,6 +189,61 @@ end
     @test last.(outputs(sim)[(:growth, ObjectId(:second), :growth)]) == Float32[2, 4]
 end
 
+struct BufferedGrowth <: AbstractBatch_Leaf_GrowthModel
+    allocations::Vector{Int}
+    layout::Base.RefValue{Symbol}
+end
+PSE.outputs_(::BufferedGrowth) = (growth=0.0,)
+function PSE.run!(::BufferedGrowth, status, env, constants, context)
+    status.growth += 1
+    return nothing
+end
+function PSE.run_batch!(batch::PSE.ModelBatch{BufferedGrowth}, ::PSE.CPU)
+    m = first(batch).model
+    storage = PSE.batch_workspace!(batch, (:cpu, m.layout[])) do
+        push!(m.allocations, length(batch))
+        Vector{Float64}(undef, length(batch))
+    end
+    @test length(storage) == length(batch)
+    for (i, row) in enumerate(batch)
+        storage[i] = row.status.growth + 1
+    end
+    for (i, row) in enumerate(batch)
+        row.status.growth = storage[i]
+    end
+    return nothing
+end
+
+@testset "Scratch space belongs to one scheduled batch in one simulation" begin
+    m = BufferedGrowth(Int[], Ref(:a))
+    scene() = CompositeModel(Object(:first; scale=:Leaf);
+        applications=(ModelSpec(m; name=:growth, on=Many(scale=:Leaf)),),
+        environment=(duration=Hour(1),))
+    original = scene()
+    a = run!(original; executor=PSE.CPU(), steps=3)
+    b = run!(scene(); executor=PSE.CPU(), steps=2)
+    continue!(a)
+    @test m.allocations == [1, 1]
+    @test final_state(a, :first).growth == 4
+    @test final_state(b, :first).growth == 2
+    m.layout[] = :b
+    continue!(a; steps=2)
+    @test m.allocations == [1, 1, 1]
+    register_object!(original, Object(:second; scale=:Leaf))
+    continue!(a; steps=2)
+    @test m.allocations == [1, 1, 1, 2]
+    @test final_state(a, :first).growth == 8
+    @test final_state(a, :second).growth == 2
+
+    # A refresh can replace an object without changing the array dimensions.
+    remove_object!(original, :first)
+    register_object!(original, Object(:third; scale=:Leaf))
+    continue!(a; steps=2)
+    @test m.allocations == [1, 1, 1, 2, 2]
+    @test final_state(a, :second).growth == 4
+    @test final_state(a, :third).growth == 2
+end
+
 const EA = PSE.EnvironmentAPI
 mutable struct WeatherRow
     T::Float64
