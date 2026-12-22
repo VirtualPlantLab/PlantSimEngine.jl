@@ -78,6 +78,8 @@ end
     sim, ctx, sizes = fixture()
     history(app, id, var) = outputs(sim)[(app, ObjectId(id), var)]
     @test isempty(sizes)
+    @test isnothing(PSE.local_trial(ctx, :leaves))      # Many
+    @test isnothing(PSE.local_trial(ctx, :first_leaf))  # Other object
     run_call!(ctx, :first_leaf)
     @test isempty(sizes)
     run_call!(ctx, :leaves; publish=false)

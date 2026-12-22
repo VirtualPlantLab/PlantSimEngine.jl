@@ -5,9 +5,9 @@ const PSE = PlantSimEngine
 # Toy gross assimilation rates in μmol CO₂ m⁻² s⁻¹. The log records which
 # implementation actually ran and how many leaves it processed.
 PSE.@process "light_response" verbose = false
-struct CappedResponse <: AbstractLight_ResponseModel
+struct CappedResponse{L} <: AbstractLight_ResponseModel
     capacity::Float32
-    log::Vector{Tuple{Symbol,Int}}
+    log::L
 end
 struct LinearResponse <: AbstractLight_ResponseModel
     log::Vector{Tuple{Symbol,Int}}
@@ -25,7 +25,7 @@ capped_rate(light, capacity) = min(light / 16f0, capacity)
 
 function PSE.run!(model::CappedResponse, status, env, constants, context)
     status.assimilation = capped_rate(status.aPPFD, model.capacity)
-    push!(model.log, (:scalar, 1))
+    isnothing(model.log) || push!(model.log, (:scalar, 1))
     return nothing
 end
 

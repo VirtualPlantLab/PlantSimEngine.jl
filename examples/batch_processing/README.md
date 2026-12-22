@@ -34,9 +34,10 @@ Pkg.instantiate()
 include("metal.jl")
 ```
 
-[The Metal implementation](metal.jl) copies light and capacity to the device,
-runs one kernel for the four cacao leaves, synchronizes, and writes the results to the
-same rows. It checks that both `GPU()` and `Auto(min_batch_size=4)` actually
+[The Metal implementation](metal.jl) packs the light and capacity of each
+leaf and keeps the call log on the CPU. `PlantSimEngine.run_kernel!` calls
+the ordinary `CappedResponse` method on the device. All four cacao leaves
+share one launch. The adapter writes each result back to its original leaf. It checks that both `GPU()` and `Auto(min_batch_size=4)` actually
 launch Metal kernels. A second check compares two steps of output history
 for 131 leaves, including a parameter override on one leaf and a partially
 filled final workgroup. These examples test dispatch and numerical agreement.

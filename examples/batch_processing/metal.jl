@@ -3,12 +3,6 @@ module BatchMetalExample
 include("scene.jl")
 import Metal
 import KernelAbstractions
-using KernelAbstractions: @kernel, @index
-
-@kernel function capped_rates!(output, light, capacity)
-    i = @index(Global, Linear)
-    @inbounds output[i] = capped_rate(light[i], capacity[i])
-end
 
 # Each leaf depends only on its own inputs and parameters. Cacao plants
 # may therefore share one launch even when their capacities differ.
@@ -16,17 +10,18 @@ PSE.batch_key(::CappedResponse, ::PSE.GPU) = :capped_rate
 PSE.batch_available(::PSE.ModelBatch{<:CappedResponse}, ::PSE.GPU) = Metal.functional()
 
 function PSE.run_batch!(batch::PSE.ModelBatch{<:CappedResponse}, ::PSE.GPU)
-    # Only numerical columns cross the device boundary. Keep the same row
-    # order when gathering inputs and assigning results to the leaf statuses.
-    light = Metal.MtlArray(Float32[row.status.aPPFD for row in batch])
-    capacity = Metal.MtlArray(Float32[row.model.capacity for row in batch])
-    output = similar(light)
-    backend = KernelAbstractions.get_backend(output)
-    @assert backend isa KernelAbstractions.GPU
-    capped_rates!(backend, 32)(output, light, capacity; ndrange=length(batch))
-    KernelAbstractions.synchronize(backend)
+    # Keep the diagnostic log on the host. The same scalar run! method
+    # now sees one independent leaf with an immutable parameter set.
+    rows = Metal.MtlArray(map(batch) do row
+        model = PSE.KernelModel(CappedResponse(row.model.capacity, nothing))
+        status = (aPPFD=row.status.aPPFD, assimilation=0f0)
+        (; model, status, environment=nothing)
+    end)
+    @assert KernelAbstractions.get_backend(rows) isa KernelAbstractions.GPU
+    output = similar(rows, typeof((assimilation=0f0,)))
+    PSE.run_kernel!(output, rows, nothing, Val((:assimilation,)); workgroupsize=32)
     for (row, value) in zip(batch, Array(output))
-        row.status.assimilation = value
+        row.status.assimilation = value.assimilation
     end
     push!(batch[1].model.log, (:metal, length(batch)))
     return nothing

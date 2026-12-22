@@ -26,3 +26,6 @@ include("composite_model/prospective_calls.jl")
 include("composite_model/growth_preparation.jl")
 include("composite_model/call_evaluations.jl")
 include("composite_model/source_compilation.jl")
+
+include("composite_model/kernel_model.jl")
+include("composite_model/local_trial.jl")

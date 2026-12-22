@@ -124,3 +124,59 @@ This predicate must be read-only. You can also inspect the resolved child model
 with `call_model(row.context, :name)` for a singular dependency. Returning
 `false` lets the engine try the next implementation. An exception propagates
 without replaying the rows, because a kernel may already have changed state.
+
+
+## Compile the same model for a device
+
+Try one row from the cacao example on the CPU first. The first argument to
+`KernelModel` is the same model that implements `run!`. Passing `nothing` to
+`CappedResponse` disables the host log. Every field the method reads or writes
+has an initial value and a fixed type.
+
+```@example mixed_batch
+leaf = BatchCPUExample.CappedResponse(16f0, nothing)
+model = PlantSimEngine.KernelModel(leaf)
+initial = (aPPFD=384f0, assimilation=0f0)
+result = PlantSimEngine.kernel_step(model, initial, nothing, nothing, Val((:assimilation,)))
+@assert result.assimilation == 16f0
+result
+```
+
+With KernelAbstractions loaded, `PlantSimEngine.run_kernel!` runs that same
+step for each independent row. The [Metal adapter](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/main/examples/batch_processing/metal.jl)
+builds a vector of rows, transfers it, checks the backend and writes back the
+results. A row contains `model`, `status` and `environment`. The output is a
+vector of named tuples in the requested field order.
+
+### Keep a local trial inside a single kernel
+
+A leaf energy balance can call photosynthesis repeatedly as it updates leaf
+temperature. Photosynthesis can in turn call a stomatal model. If all three
+share the same leaf state, the model package can prepare a concrete tree
+for each row.
+
+```julia
+law = PSE.KernelModel(stomata)
+photo = PSE.KernelModel(photosynthesis; stomatal_conductance=law)
+tree = PSE.KernelModel(balance; photosynthesis=photo)
+```
+
+The child names match the symbols passed to `call_model` and `run_call!`.
+Julia specializes the kernel on the concrete models. Two leaves can have
+different parameter values in the same launch. Group different concrete
+trees into separate launches.
+
+Use `PSE.local_trial(row.context, :photosynthesis)` on the host and then
+`PSE.local_trial(photo_trial, :stomatal_conductance)` for the next child.
+Each view provides the resolved `model` and `status`. Decline the batch if a
+required view is `nothing` or if the model needs a different input binding.
+Call `PSE.record_trial!` once per executed child on the host after validating
+all results and before updating the live statuses.
+
+!!! compat "Experimental model kernels"
+    The device context supports local unpublished calls with an explicit
+    `sampled_environment` and `publish=false`. The models must share scalar
+    fields and use operations supported by the device. Scheduling, temporal
+    resampling, logging, object changes and output publication stay on the
+    host. A model package still provides the batch adapter and decides
+    which combinations it can safely run.
