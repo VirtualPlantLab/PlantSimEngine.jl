@@ -3336,8 +3336,23 @@ struct _ManyBindingQueryKey{S,I<:ObjectId}
     carrier_hint::Symbol
     carrier_type::DataType
 end
+
+# Selectors compare by value within a single concrete type. Dispatch once
+# per family so JuliaC need not resolve every pair in a large union.
+@generated function _same_many_selector(left::_ManyBindingQueryKey{S},
+    right::_ManyBindingQueryKey,
+) where {S}
+    S isa Union || return :(isequal(left.selector, right.selector))
+    checks = [:(a isa $T && return b isa $T && isequal(a::$T, b::$T)) for T in Base.uniontypes(S)]
+    return quote
+        a, b = left.selector, right.selector
+        $(checks...)
+        return false
+    end
+end
+
 Base.isequal(left::_ManyBindingQueryKey, right::_ManyBindingQueryKey) =
-    isequal(left.selector, right.selector) && isequal(left.anchor, right.anchor) &&
+    _same_many_selector(left, right) && isequal(left.anchor, right.anchor) &&
     left.source_var === right.source_var && isequal(left.process, right.process) &&
     isequal(left.application, right.application) && left.carrier_hint === right.carrier_hint &&
     left.carrier_type === right.carrier_type
@@ -3368,22 +3383,32 @@ struct _ManyInputBindingCache{I<:ObjectId,S,B,IB<:AbstractVector{B}}
     bindings::IB
 end
 
+function _many_binding_selector_type(::Type{IB}) where {B,IB<:AbstractVector{B}}
+    # Multi-family storage has an open eltype, but its slot witnesses also
+    # cover future consumers and survive an empty lifecycle staging buffer.
+    families = if IB <: PreparedInputBindings
+        (only(witness.parameters) for chunk in fieldtypes(fieldtype(IB, :families))
+            for witness in fieldtypes(chunk))
+    elseif B === CompiledModelInputBinding
+        return Many
+    else
+        (B,)
+    end
+    selectors = Any[]
+    for family in families, Binding in _model_input_binding_family_types(family)
+        Selector = fieldtype(fieldtype(Binding, :plan), :selector)
+        Selector <: Many || continue
+        isconcretetype(Selector) || throw(ArgumentError(
+            "Many sharing requires exact prepared selector types."))
+        Selector in selectors || push!(selectors, Selector)
+    end
+    return Union{selectors...}
+end
+
 @generated function _empty_many_input_binding_cache(::Type{I}, bindings::AbstractVector{B},
 ) where {I<:ObjectId,B}
     IB = bindings
-    selectors = Any[]
-    if B === CompiledModelInputBinding
-        S = Many
-    else
-        for Binding in _model_input_binding_family_types(B)
-            Selector = fieldtype(fieldtype(Binding, :plan), :selector)
-            Selector <: Many || continue
-            isconcretetype(Selector) || throw(ArgumentError(
-                "Many sharing requires exact prepared selector types."))
-            Selector in selectors || push!(selectors, Selector)
-        end
-        S = Union{selectors...}
-    end
+    S = _many_binding_selector_type(IB)
     Cache = _ManyInputBindingCache{I,S,B,IB}
     Query = _ManyBindingQueryKey{S,I}
     Plan = _ManyBindingPlanKey{I}

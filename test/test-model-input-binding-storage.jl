@@ -202,6 +202,9 @@ end
     entries = similar(destination, 0)
     cache = simulation.compiled.many_input_binding_cache
     local_cache = PSE._empty_many_input_binding_cache(keytype(data.model.registry.objects), entries)
+    @test eltype(entries) === PSE.CompiledModelInputBinding
+    @test typeof(local_cache) === typeof(cache)
+    @test fieldtype(keytype(local_cache.by_query), :selector) === typeof(previous.selector)
     statuses = PSE._output_status_preparation(data.model)
     staged_cache = PSE._StagedManyInputCache(local_cache, cache, [ObjectId(:leaf_first)], statuses, true)
     staged = PSE._StagedConsumerBindings(entries, statuses, [(:reader, reader, 1:2)], staged_cache,
@@ -662,6 +665,33 @@ function scope_cache_fixture(selector)
         applications=(ModelSpec(Reader(); name=:reader, on=Many(scale=:Reader),
             inputs=(single=One(id=:anchor, within=SceneScope(), var=:x, from_status=true),
                 values=selector)),))
+end
+
+@testset "Prepared Many keys retain selector families independently of group size" begin
+    by_id(ids) = Many(SceneScope(); id=ids, var=:x, from_status=true)
+    by_scale = Many(SceneScope(); scale=:Leaf, var=:x, from_status=true)
+    ordinary = prepare(scope_cache_fixture(by_id([:first])))
+    future = prepare(scope_cache_fixture(by_scale))
+    observed = [(row.plan.slot, typeof(row)) for sim in (ordinary, future)
+        for row in sim.compiled.input_bindings]
+    prototype = PSE._prepared_input_bindings(length(ordinary.compiled.scenario_plan.input_plans), observed)
+    selectors = Union{typeof(binding(ordinary, :a, :values).selector),
+        typeof(binding(future, :a, :values).selector)}
+
+    keys = map((by_id([:first]), by_id([:first, :second]), by_scale)) do selector
+        model = scope_cache_fixture(selector)
+        simulation = prepare(model, prototype)
+        cache = simulation.compiled.many_input_binding_cache
+        @test fieldtype(keytype(cache.by_query), :selector) === selectors
+        a, b = binding(simulation, :a, :values), binding(simulation, :b, :values)
+        @test a.carrier === b.carrier
+        key = PSE._many_binding_share_key(cache, model, a)
+        @test Dict(key => true)[PSE._many_binding_share_key(cache, model, b)]
+        return key
+    end
+    @test typeof(keys[1]) === typeof(keys[2]) === typeof(keys[3])
+    @test !isequal(keys[1], keys[2])
+    @test !isequal(keys[2], keys[3])
 end
 
 @testset "Many scope anchors preserve shared columns and consumer-specific ancestors" begin

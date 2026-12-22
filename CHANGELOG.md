@@ -1,96 +1,139 @@
 # Changelog
 
-## Unreleased
+## v0.16.0
 
-### MultiScaleTreeGraph 0.17
+You can now turn a `CompositeModel` into a standalone executable with JuliaC.
+The application runs the same equations, schedule and data exchanges as
+an interactive simulation. For example, a plant can start without leaves,
+grow its first leaf and pass its width to another model.
 
-PlantSimEngine supports MultiScaleTreeGraph 0.16 and 0.17. In 0.17,
-`deepcopy(node)` detaches the branch rooted at that node. This can save
-time and memory when copying one plant from a larger scene. To keep the
-plant connected to its surroundings in a copy of the whole scene, use
-`scene, plant = deepcopy((get_root(node), node))`.
+This release includes **breaking changes** for packages that create organs,
+share mutable objects or implement custom environments. Start with the
+[upgrade guide](docs/src/migration_composite_model.md#upgrading-from-v0151).
+The usual `run!(model; ...)` call still works on Julia 1.10 and later.
 
-### Collecting sampled outputs
+### Build a standalone simulation
 
-`collect_outputs` now scans each retained series forward for `HoldLast`
-requests. Rows keep their existing order, including when an organ leaves
-and re-enters a selection. The change only affects collection after a run.
+- Call `Compilation.prepare(model)` on a fresh model to get an independent
+  simulation at step zero. Use `step!` or `continue!` to advance it. The
+  default `growth=false` fixes the objects and their connections. Weather,
+  state and model inputs can still change at every step.
+- Use `Compilation.prepare(model; growth=true)` for a growing plant.
+  PlantSimEngine prepares the types and possible calls for future organs
+  from your model declarations. Your models decide when organs appear.
+  Supply `object_id_types` only if PlantSimEngine cannot infer a future ID type.
+- Build an application with `Compilation.compile(app_project; destination, name)`
+  and distribute the whole output directory. Building requires Julia 1.13
+  or later, JuliaC and a C compiler. The [JuliaC guide](docs/src/guides/compile_scenario.md)
+  shows how to pass values at launch and compare the results with Julia.
 
-### Standalone simulations with JuliaC
+### Breaking changes and migration
 
-`Compilation.prepare(model)` now returns a private `Simulation` at step zero
-from a fresh `CompositeModel`.
-It uses the same scheduler and model equations as `run!`. A fixed scene
-can now contain several plants and organs, varying weather, different
-time steps and calls between models. Choose histories with `outputs` as
-you would for `run!`, then advance with `step!` or `continue!`.
+#### Growing plants from an MTG
 
-The default `growth=false` fixes the objects and their bindings. Use
-`growth=true` to prepare future organs and calls from the model's existing
-declarations. The [JuliaC guide](docs/src/guides/compile_scenario.md)
-shows both modes, when to supply a future ID type with `object_id_types`,
-and how to change input values at launch.
-
-### Growing plants from an MTG
-
-For an existing tree, `CompositeModel(root; status=status_from_node)`
-calls `status_from_node(node)` once per node to import its initial values.
-When upgrading from v0.15.1, move the scientific values supplied at birth
-into `initial_status`. For example, a leaf that starts with 2.5 g of
-carbon and has a field tag can be created with
+`CompositeModel(root; status=status_from_node)` calls the importer once
+per node of the initial tree. For a new organ, move scientific values
+previously supplied by the importer or MTG attributes into `initial_status`.
+Keep annotations such as a field tag on the node.
 
 ```julia
 leaf = add_organ!(parent, model, :/, :Leaf, 2;
     initial_status=(carbon_biomass=2.5,), attributes=(tag="L3",))
+node = source_node(model, leaf)
 ```
 
-Previously, `add_organ!` also copied MTG attributes and the result of the
-importer's `status(node)` into each newborn's status. Move any initialization
-it performed for newborns to the growth model and remove `use_status_adapter`.
-Replace reads of `leaf.node` with `source_node(model, leaf)`. Inside a
-model kernel, `source_node(context)` gives the current object's node.
+Remove the `use_status_adapter` keyword and replace `leaf.node` with
+`source_node(model, leaf)`. Inside a kernel, `source_node(context)` gives the
+current object's node. Both `add_organ!` and `register_object!` check that
+the new status fits the fields and types prepared for that object after
+conversion. Declare the inputs and outputs of models that will use those
+fields. See [importing and growing a plant](docs/src/guides/multiscale/import_mtg.md).
 
-### Status identity and independent simulations
+#### Object and status identity
 
-After constructing a model, use `model_status(model, id)` to retrieve the
-registered `Status`. It can share references to unchanged values with the
-supplied status, but only the registered container identifies the object
-in `object_id(model, status)`. Preparation now fixes the field order for
-`status[i]` and `Tuple(status)`. Prefer named fields such as `status.area`.
+Sharing one mutable `Object` between live models now raises an error.
+Create a separate object for each model, or use `deepcopy` to copy its
+current state. For identity lookups, use `status = model_status(model, id)`
+and `object_id(model, status)`.
+The originally supplied status can share values with the registered one
+but has a different identity. Prefer `status.area` to positional access
+because preparation fixes the order used by `status[i]` and `Tuple(status)`.
 
-Explicit ID lists in `One`, `OptionalOne` and `Many` now keep their length
-out of the selector type. Fixed simulations can reuse compiled code across
-different group sizes when the application and status types stay the same.
-Selectors snapshot the supplied IDs. The diagnostic `object_address` still
-returns a tuple for an ID list.
+#### Application definitions
 
-Passing the same mutable `Object` to two live models now raises an
-`ArgumentError`. The second model could previously replace the first
-model's status or change its topology. Create new objects with the same IDs
-for each scenario, or copy their current state with `deepcopy`. You can still
-reuse model definitions and explicitly share references between statuses.
-
-### Advanced compiler API
-
-Pass application specifications to the `CompositeModel` constructor.
+`ModelSpec` reads default connections from `dep(model)` once. Rebuild the
+specification to change them. Pass application specifications to the
+`CompositeModel` constructor. The advanced methods
 `Advanced.compile_composite_model(model)` and `Advanced.refresh_bindings!(model)`
-now use those specifications exclusively. Construct a new model when changing
-the prepared status schema.
+no longer accept a separate set of specifications.
+
+#### Custom environments
+
+In whole-row `EnvironmentAPI.sample_environment` methods, replace the
+final `ModelSpec` argument with
+`EnvironmentAPI.PreparedEnvironmentInputs` for both stored and trial values.
+Scheduled targets now consistently receive a floating-point step index.
+If your sampling method requires `time::Int`, accept `time::Real` instead.
+See the [backend example](docs/src/guides/extensions/environment_backends.md).
+
+#### Recovery after an error
+
+If a model throws during a step, `current_step(sim)` reports the last
+completed step. The failed step may already have changed values or published
+outputs. Start again from a valid initial state. `step!` and `continue!`
+reject further execution on that simulation. You can still correct a
+validation error before the step starts and retry.
 
 ### Calls between models
 
-Use `evaluate_call!` to try a calculation and `accept_call!` to publish the
-accepted result without running the models again. Trials still change live
-statuses. For repeated calls, `with_call_targets` lends the callback a
-reusable vector of targets. See the [manual calls guide](docs/src/guides/multiscale/manual_calls.md).
+- Iterative solvers can use `evaluate_call!` to inspect a candidate and
+  `accept_call!` to publish the accepted result without running the equations
+  again. Trials still change live state. `with_call_targets` lets repeated
+  calls reuse target storage for the duration of a callback.
+- `run_call!(target; environment=trial_state)` lets a single target and its
+  descendants sample a trial environment through their own bindings.
+  `sampled_environment` supplies values only to the immediate target.
+  See [manual calls](docs/src/guides/multiscale/manual_calls.md).
 
-### Custom environment backends
+### Performance and fixes
 
-During simulation, `EnvironmentAPI.sample_environment` now receives
-`EnvironmentAPI.PreparedEnvironmentInputs` as its last argument in place
-of `ModelSpec`. Update whole-row methods for both stored and trial values.
-Backends that only implement scalar `sample` need no changes.
-See the [backend example](docs/src/guides/extensions/environment_backends.md).
+- Preparation reuses application declarations and groups targets with the
+  same execution types. After growth, the engine refreshes affected bindings
+  while retaining unaffected targets and references.
+- Fixed simulations can reuse compiled code across different group sizes in
+  `One`, `OptionalOne` and `Many` when the ID, model and status types stay the
+  same. Selectors copy the supplied IDs. The `object_address` diagnostic
+  still returns a tuple for an ID list.
+- `collect_outputs` scans each retained series forward for `HoldLast`
+  requests. Row order is preserved when organs leave and re-enter a selection.
+- Output histories now include newly created manual-call targets and track
+  which objects were selected when an accepted call published its results.
+- Inspecting a scenario with `Diagnostics.explain_schedule` or
+  `Diagnostics.explain_bindings` leaves it available for `Compilation.prepare`.
+
+### MultiScaleTreeGraph compatibility
+
+Both 0.16 and 0.17 are supported. With 0.17, `deepcopy(node)` detaches the
+branch rooted at that node. This can save time and memory when extracting
+one plant from a larger scene. To keep the plant connected to a copy of the
+entire scene, use `scene, plant = deepcopy((get_root(node), node))`.
+
+### Documentation
+
+The [interactive example](https://VirtualPlantLab.github.io/PlantSimEngine.jl/stable/)
+compares daily and hourly light interception with a 3D calculation on two
+AMAPSim tree architectures. The [agent guide](docs/src/agent_skill.md)
+now covers setting up the bundled skill, calibrating selected parameters
+and checking predictions against independent observations.
+
+## v0.15.1
+
+- Improved selection of organs within large plant subtrees by reusing the
+  results of repeated selector queries during preparation.
+- Reduced peak memory use in the XPalm benchmark by releasing each full
+  history before the next sample. This change affects the benchmark harness.
+- Added examples for [implementing a model from a paper](docs/src/guides/modelers/from_paper.md),
+  forcing a model with observations and fitting model parameters.
 
 ## v0.15.0
 

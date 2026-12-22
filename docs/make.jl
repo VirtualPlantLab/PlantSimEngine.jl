@@ -132,7 +132,7 @@ makedocs(;
         "Contribute and migrate" => [
             "Developer guidelines" => "developers.md",
             "Internal API" => "API/API_private.md",
-            "From the mapping runtime" => "migration_composite_model.md",
+            "Upgrade PlantSimEngine" => "migration_composite_model.md",
             "Roadmap" => "planned_features.md",
         ],
     ]
