@@ -17,11 +17,11 @@ const PSE = PlantSimEngine
 include(joinpath(pkgdir(PSE), "skills", "plantsimengine", "assets", "minimal-model.jl"))
 using .MinimalModelExample
 
-function plants()
-    growth = ModelSpec(RadiationUseEfficiency(1.5f0); on=Many(scale=:Plant))
+function plants(rue=1.5f0, light=(10f0, 6f0))
+    growth = ModelSpec(RadiationUseEfficiency(rue); on=Many(scale=:Plant))
     return CompositeModel(
-        Object(:plant_1; scale=:Plant, status=Status(intercepted_par=10f0)),
-        Object(:plant_2; scale=:Plant, status=Status(intercepted_par=6f0));
+        Object(:plant_1; scale=:Plant, status=Status(intercepted_par=light[1])),
+        Object(:plant_2; scale=:Plant, status=Status(intercepted_par=light[2]));
         applications=(growth,), environment=(duration=Day(1),),
     )
 end
@@ -74,35 +74,50 @@ in the main package so CPU users can load it without GPU packages.
 
 ```julia
 import KernelAbstractions as KA
-const Batch{M} = PSE.ModelBatch{<:M}
-const KernelGPU = PSE.GPU{<:KA.Backend}
 
-PSE.run_batch!(batch::Batch{RadiationUseEfficiency}, gpu::KernelGPU) =
-    PSE.run_kernel_batch!(batch, gpu.backend)
+function PSE.run_batch!(batch::PSE.ModelBatch{<:RadiationUseEfficiency},
+                        gpu::PSE.GPU{<:KA.Backend})
+    return PSE.run_kernel_batch!(batch, gpu.backend)
+end
 ```
 
-`Batch` and `KernelGPU` are ordinary Julia type aliases. Define them once
-per module. Neither alias creates an object.
-For another compatible model, only the model name in the method changes.
+PlantSimEngine supplies both arguments. When adapting this method to
+another independent model with the same requirements, replace
+`RadiationUseEfficiency` with your model's name.
 
-| Part of the method | What it tells Julia |
+| Part of the method | What it does |
 | --- | --- |
-| `Batch{RadiationUseEfficiency}` | Choose this method for a batch of this model, including parameterizations such as `RadiationUseEfficiency{Float32}`. |
-| `gpu::KernelGPU` | Choose it when the executor has a KernelAbstractions backend. A bare `PSE.GPU` also matches an absent backend or a custom one. |
-| `PSE.run_kernel_batch!(batch, gpu.backend)` | Pack the numerical data, launch the equation for each row and write the outputs back. Return the result so the engine can handle an unsupported batch. |
-
-For comparison, here is the same method with the aliases expanded.
-You only need to define it once.
-
-```julia
-PSE.run_batch!(batch::PSE.ModelBatch{<:RadiationUseEfficiency},
-               gpu::PSE.GPU{<:KA.Backend}) =
-    PSE.run_kernel_batch!(batch, gpu.backend)
-```
+| `PSE.ModelBatch{<:RadiationUseEfficiency}` | Matches batches for this model family. The `<:` includes concrete types such as `RadiationUseEfficiency{Float32}` and `RadiationUseEfficiency{Float64}`. |
+| `PSE.GPU{<:KA.Backend}` | Matches GPU executors with a KernelAbstractions backend. A bare `PSE.GPU` would also match a missing backend or an unrelated custom one. |
+| `PSE.run_kernel_batch!(batch, gpu.backend)` | Packs the data, launches the calculation and writes the outputs back. Return its result to let the engine handle a declined batch. |
 
 Both `run_batch!` and the packing code run on the CPU. The GPU executes
-the scalar `run!` with a private copy of each plant's numerical state.
-The object graph, row views and diagnostic printing stay on the CPU.
+the scalar `run!` with private numerical state for each plant. The
+object graph, row views and diagnostic printing stay on the CPU.
+
+### Specify which values the device method supports
+
+The signature selects the method. Its equation must also work with the
+actual values in the batch. For this demonstration we have tested the GPU
+calculation with `Float32`. Limit the device method to those values with
+a read-only check on the host.
+
+```julia
+function PSE.batch_available(batch::PSE.ModelBatch{<:RadiationUseEfficiency},
+                             ::PSE.GPU{<:KA.Backend})
+    return all(batch) do row
+        row.model.rue isa Float32 &&
+        row.status.intercepted_par isa Float32 &&
+        row.status.biomass_increment isa Float32
+    end
+end
+```
+
+The check is specific to this example. In a model with weather or
+constants, check those values too. A single unsupported row declines the
+whole batch before launch. The regular `PSE.GPU()` preference then tries
+a CPU batch or the scalar equation. Strict mode reports the decline.
+An error during compilation or execution on the GPU propagates to the caller.
 
 ## Check that the GPU actually ran
 
@@ -145,22 +160,54 @@ same sampled weather, sharing state and using `publish=false`. Consult
 [the batch guide](batch_execution.md) for all restrictions, input conversions,
 fallback and the example that removes a diagnostic log.
 
-### Decline an unsupported precision
+## Keep your model parametric
 
-The example uses `Float32` throughout. If your device implementation only
-supports that precision, check both the model and the inputs before doing
-any work. For this model you can add the following method.
+Keep the parameter field `rue::T` in `RadiationUseEfficiency{T}`. Julia
+knows the concrete type for each instance. A field declared without a
+type has type `Any`. Writing `rue::Float32` would force every simulation
+to use that representation. Let the caller choose the values instead.
+
+The call `plants()` uses `Float32` inputs. Use the same model with ordinary
+`Float64` values and the check above keeps this calculation on the CPU.
 
 ```julia
-function PSE.batch_available(batch::Batch{RadiationUseEfficiency}, ::KernelGPU)
-    return all(row -> row.model.rue isa Float32 &&
-                      row.status.intercepted_par isa Float32, batch)
-end
+wide = run!(plants(1.5, (10.0, 6.0)); executor=PSE.GPU(), performance=true)
+@assert get(PSE.Advanced.runtime_performance(wide).counts, :scheduled_gpu_batches, 0) == 0
+@assert increments(wide) === (15.0, 9.0)
 ```
 
-A single unsupported row declines this batch. The regular `PSE.GPU()`
-preference then tries a CPU batch or the scalar equation. Strict mode
-reports the decline. This check is optional and must be read-only.
+Other implementations can support `Float64` directly or explicitly
+prepare a `Float32` copy in their device method. Document any conversion
+and test its precision. PlantSimEngine does not automatically narrow the
+input values.
+
+### Units and uncertainty
+
+Choose output storage for the **result of the equation**. Multiplying
+g/mol by mol produces g. An output initialized with `zero(model.rue)`
+would still have units of g/mol. Likewise, a fixed parameter times
+uncertain light needs an output that can hold the uncertainty. See
+[uncertainty propagation](../data/uncertainty_propagation.md) for a
+`status_transform` example.
+
+A custom number can run on a GPU if its data fit in the device
+representation and all required operations compile there. The generic
+launcher checks that the packed values are `isbits`. This check alone
+cannot guarantee that a particular equation will compile.
+
+The optional [numerical types example](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/main/examples/batch_processing/numeric_types.jl)
+uses a separate model whose input and output types follow the quantities.
+For this multiplication on Metal, unit-bearing `Float32` quantities kept
+their units and four `StaticParticles` samples matched the CPU one by one.
+Ordinary `Particles` contain a vector and the batch took the CPU path.
+These checks cover this equation and these specific types.
+
+If an implementation accepts plain numbers, convert quantities to the
+declared units before extracting magnitudes. A variable contract describes
+the expected units. It does not convert values. To propagate uncertainty,
+keep the distribution on the CPU or run individual draws as independent
+simulations. Preserve paired inputs and shared draws across objects and
+steps. Replacing a distribution by its mean loses the spread.
 
 ## Check accuracy before measuring speed
 

@@ -73,3 +73,30 @@ execution and `Auto(min_batch_size=4)`. It also compares two steps of output
 history with the scalar reference for 131 leaves, including a parameter
 override on one leaf and a partially filled final workgroup. These examples
 test dispatch and numerical agreement. They provide no timing or calibration data.
+
+## Try units and uncertain numbers
+
+[The numeric types example](numeric_types.jl) multiplies intercepted light
+by radiation-use efficiency. The model stores a parameter of type `T` and
+declares the input type `X` separately. The product determines the output
+type. For example, an efficiency in g/mol and an input in mol give a result
+in g.
+
+To try this optional experiment, start Julia in the repository root.
+Use a temporary project so the extra packages stay out of the main project.
+Choose the driver for your machine. The example was tested with Metal.
+
+```julia
+using Pkg
+Pkg.activate(; temp=true)
+Pkg.develop(path=pwd())
+Pkg.add(["KernelAbstractions", "Unitful", "MonteCarloMeasurements", "Metal"])
+import Metal
+include("examples/batch_processing/numeric_types.jl")
+```
+
+The example checks one GPU batch for plain `Float32`, quantities with units
+and four paired `StaticParticles` samples. It deliberately routes ordinary
+`Particles` to the CPU. Both representations must produce exactly the same
+four results for each plant. This small product uses exactly representable
+numbers. Set appropriate tolerances for other equations.

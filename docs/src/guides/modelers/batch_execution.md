@@ -168,15 +168,17 @@ Applications with hard calls keep their own batches.
 For a complete example, start with [Run your model on a GPU](gpu_models.md).
 For an independent numerical model, delegate the batch to
 `run_kernel_batch!` in the package's optional KernelAbstractions extension.
-The type aliases below can be reused for all models in the module.
+Keep the model's parameter types generic. Specify the model family and
+the supported backend in the method signature.
 
 ```julia
+import PlantSimEngine as PSE
 import KernelAbstractions as KA
-const Batch{M} = PSE.ModelBatch{<:M}
-const KernelGPU = PSE.GPU{<:KA.Backend}
 
-PSE.run_batch!(batch::Batch{MyModel}, gpu::KernelGPU) =
-    PSE.run_kernel_batch!(batch, gpu.backend)
+function PSE.run_batch!(batch::PSE.ModelBatch{<:MyModel},
+                        gpu::PSE.GPU{<:KA.Backend})
+    return PSE.run_kernel_batch!(batch, gpu.backend)
+end
 ```
 
 This opt-in assumes that the concrete models contain only device-compatible
@@ -194,7 +196,8 @@ sending each model to the device.
 parameters(m::CappedResponse) = CappedResponse(m.capacity, nothing)
 parameters(m) = nothing
 
-function PSE.run_batch!(batch::Batch{CappedResponse}, gpu::KernelGPU)
+function PSE.run_batch!(batch::PSE.ModelBatch{<:CappedResponse},
+                        gpu::PSE.GPU{<:KA.Backend})
     result = PSE.run_kernel_batch!(batch, gpu.backend; model=parameters)
     result isa PSE.BatchUnavailable && return result
     push!(first(batch).model.log, (:gpu, length(batch)))
@@ -206,8 +209,10 @@ The example checks the backend before invoking this method. A matching
 method can also decline a batch when an input has an unsupported type.
 
 ```julia
-PSE.batch_available(batch::Batch{CappedResponse}, ::KernelGPU) =
-    all(row -> row.status.aPPFD isa Float32, batch)
+function PSE.batch_available(batch::PSE.ModelBatch{<:CappedResponse},
+                             ::PSE.GPU{<:KA.Backend})
+    return all(row -> row.status.aPPFD isa Float32, batch)
+end
 ```
 
 This predicate must be read-only. You can also inspect the resolved child model
