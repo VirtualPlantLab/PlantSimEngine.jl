@@ -71,10 +71,7 @@ to this simulation and applies to subsequent `step!` and `continue!` calls.
 The default threshold for `Auto()` is one. Choose a threshold using timings
 that include input preparation, transfers and synchronization on your hardware.
 The engine checks membership at each invocation, so adding or removing leaves
-may change the choice. With `performance=true`, the counters
-`:scheduled_cpu_batches` and `:scheduled_gpu_batches` in
-`Advanced.runtime_performance(sim).counts` count scheduled collective kernels.
-They exclude nested calls.
+may change the choice.
 
 ## Choose a GPU
 
@@ -87,8 +84,7 @@ using PlantSimEngine
 import Metal
 const PSE = PlantSimEngine
 PSE.available_devices()  # (:CPU, :Metal) on a working Mac
-sim = run!(scene; executor=PSE.GPU(strict=true), performance=true)
-get(PSE.Advanced.runtime_performance(sim).counts, :scheduled_gpu_batches, 0)
+sim = run!(scene; executor=PSE.GPU())
 ```
 
 For NVIDIA, AMD or Intel, replace `import Metal` with `import CUDA`,
@@ -103,12 +99,30 @@ pick it automatically. With several, specify e.g. `PSE.GPU(:CUDA)` or
 `PSE.Auto(backend=:CUDA, min_batch_size=256)`. An explicit unavailable
 name raises an error. You can also pass a concrete backend object.
 
-With no driver, the ordinary GPU preference allows CPU fallback. Strict
-mode raises an error before simulation if there is no device, or when
-a matching GPU method declines a batch. CPU-only models can still run
-alongside the GPU. Each nonempty `run!`, `step!` or `continue!` must
+With no driver, the ordinary GPU preference allows CPU fallback.
+Use `PSE.GPU(strict=true)` to report a missing driver or a declined GPU
+batch as an error. CPU-only models can still run alongside the GPU.
+In strict mode, each nonempty `run!`, `step!` or `continue!` must
 complete at least one GPU batch, including manual calls. This last check
 happens **after** the advance and does not undo changes.
+
+### Optional diagnostics
+
+To count scheduled batches, start a separate run on a fresh scene.
+`performance=true` records counters and timings. It is off by default
+and adds overhead. Leave it out when timing normal execution.
+
+```julia
+probe = run!(scene; executor=PSE.GPU(), performance=true)
+counts = PSE.Advanced.runtime_performance(probe).counts
+(cpu=get(counts, :scheduled_cpu_batches, 0),
+ gpu=get(counts, :scheduled_gpu_batches, 0))
+```
+
+These counters count scheduled batches. One batch can contain many
+objects and launch several kernels. Scalar work and nested calls are
+excluded. The [model tutorial](gpu_models.md) shows how to check both
+GPU execution and CPU fallback.
 
 ## Provide a collective method
 

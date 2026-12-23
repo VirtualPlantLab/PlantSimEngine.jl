@@ -55,8 +55,7 @@ function PSE.run_batch!(batch::PSE.ModelBatch{<:RadiationUseEfficiency}, ::PSE.C
     return nothing
 end
 
-cpu = run!(plants(); executor=PSE.CPU(), performance=true)
-@assert PSE.Advanced.runtime_performance(cpu).counts[:scheduled_cpu_batches] == 1
+cpu = run!(plants(); executor=PSE.CPU())
 @assert increments(cpu) == reference
 ```
 
@@ -119,7 +118,7 @@ whole batch before launch. The regular `PSE.GPU()` preference then tries
 a CPU batch or the scalar equation. Strict mode reports the decline.
 An error during compilation or execution on the GPU propagates to the caller.
 
-## Check that the GPU actually ran
+## Run the model on a GPU
 
 Load one driver. Here we use Metal on Apple silicon. Substitute `CUDA`,
 `AMDGPU` or `oneAPI` for the corresponding hardware. If several drivers
@@ -128,16 +127,14 @@ are loaded, pass the desired name, for example `PSE.GPU(:Metal; strict=true)`.
 ```julia
 import Metal
 PSE.available_devices()
-gpu = run!(plants(); executor=PSE.GPU(strict=true), performance=true)
-@assert PSE.Advanced.runtime_performance(gpu).counts[:scheduled_gpu_batches] == 1
+gpu = run!(plants(); executor=PSE.GPU())
 @assert increments(gpu) == reference
 increments(gpu)
 ```
 
-This scene has one scheduled application and takes one step, so we expect
-one scheduled GPU batch. In a mixed scene, CPU-only models can still run
-alongside it. The counter counts batches, and a batch can require several
-launches when different child model types are present.
+The GPU preference allows CPU fallback. To require GPU execution in this
+example, use `executor=PSE.GPU(strict=true)`. Strict mode works with the
+default settings for performance counters.
 
 ## Will my equation work?
 
@@ -171,8 +168,7 @@ The call `plants()` uses `Float32` inputs. Use the same model with ordinary
 `Float64` values and the check above keeps this calculation on the CPU.
 
 ```julia
-wide = run!(plants(1.5, (10.0, 6.0)); executor=PSE.GPU(), performance=true)
-@assert get(PSE.Advanced.runtime_performance(wide).counts, :scheduled_gpu_batches, 0) == 0
+wide = run!(plants(1.5, (10.0, 6.0)); executor=PSE.GPU())
 @assert increments(wide) === (15.0, 9.0)
 ```
 
@@ -209,6 +205,28 @@ keep the distribution on the CPU or run individual draws as independent
 simulations. Preserve paired inputs and shared draws across objects and
 steps. Replacing a distribution by its mean loses the spread.
 
+## Optional diagnostics for GPU execution and CPU fallback
+
+If you want to see which method ran, enable counters for a separate
+diagnostic run. The executor selects the device. `performance=true`
+records what happened and is off by default.
+
+```julia
+function batch_counts(scene)
+    probe = run!(scene; executor=PSE.GPU(), performance=true)
+    counts = PSE.Advanced.runtime_performance(probe).counts
+    return (cpu=get(counts, :scheduled_cpu_batches, 0),
+            gpu=get(counts, :scheduled_gpu_batches, 0))
+end
+
+@assert batch_counts(plants()) == (cpu=0, gpu=1)
+@assert batch_counts(plants(1.5, (10.0, 6.0))) == (cpu=1, gpu=0)
+```
+
+These checks assume a working GPU and the optional CPU method above.
+Both plants share one scheduled batch. Without the CPU method, the
+second case runs the scalar equation and both counters are zero.
+
 ## Check accuracy before measuring speed
 
 1. Compare fresh CPU and GPU scenes over several steps. Include parameter
@@ -218,8 +236,8 @@ steps. Replacing a distribution by its mean loses the spread.
    quantities and inspect iteration limits.
 2. Run once to compile each combination of model types. Time repeated
    advances with the same weather, outputs and step count. Include input
-   preparation, transfers, synchronization and write-back. Disable
-   `performance=true` for both timed runs.
+   preparation, transfers, synchronization and write-back. Leave the
+   counters off for both timed runs.
 3. Try several batch sizes on the target device. This two-plant example
    demonstrates dispatch. The transfer and launch costs can dominate small
    batches. Use `PSE.Auto(min_batch_size=...)` with a threshold measured
