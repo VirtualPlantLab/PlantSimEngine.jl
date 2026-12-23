@@ -28,7 +28,7 @@ jobs:
           - version: "1.12"
             os: ubuntu-latest
             # The complete XPalm suite includes cold compilation and VPalm tests.
-            timeout_minutes: 120
+            timeout_minutes: 150
             package: { name: XPalm, user: PalmStudio, repo: XPalm.jl, branch: main, default: main }
           - version: "1"
             os: ubuntu-latest
@@ -39,7 +39,7 @@ jobs:
           # XPalm's existing mode runs its full-cycle scientific oracle on latest Julia.
           - version: "1"
             os: ubuntu-latest
-            timeout_minutes: 75
+            timeout_minutes: 120
             package: { name: XPalm, user: PalmStudio, repo: XPalm.jl, branch: main, default: main }
             test_args: reference-regression
     steps:
@@ -106,6 +106,9 @@ jobs:
         if: ${{ matrix.package.name == 'XPalm' && !matrix.test_args }}
         shell: julia --color=yes {0}
         run: include(joinpath(pwd(), ".github", "scripts", "test_require_complete_jet.jl"))
+      - name: Limit peak memory during XPalm package image generation
+        if: ${{ matrix.package.name == 'XPalm' }}
+        run: echo "JULIA_IMAGE_THREADS=1" >> "$GITHUB_ENV"
       - name: Run the downstream tests
         env:
           DOWNSTREAM_PACKAGE: ${{ matrix.package.name }}
