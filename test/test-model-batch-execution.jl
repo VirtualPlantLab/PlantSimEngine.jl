@@ -185,6 +185,75 @@ end
     end
 end
 
+# A backend-specific method lets CPU-only CI check both dispatch and the
+# identity of the selected device, even when two applications share a launch.
+struct TestBackend
+    sizes::Vector{Int}
+end
+PSE.batch_key(::Signal, ::PSE.GPU{TestBackend}) = :device_signal
+function PSE.run_batch!(batch::PSE.ModelBatch{Signal}, executor::PSE.GPU{TestBackend})
+    push!(executor.backend.sizes, length(batch))
+    for row in batch
+        PSE.run!(row.model, row.status, row.environment, row.constants, row.context)
+    end
+    return nothing
+end
+
+@testset "The chosen GPU backend reaches individual and pooled batches" begin
+    backend = TestBackend(Int[])
+    for executor in (PSE.GPU(backend), PSE.Auto(; min_batch_size=2, backend))
+        empty!(backend.sizes)
+        cpu = Int[]
+        scene = CompositeModel(Object(:a; scale=:Leaf), Object(:b; scale=:Leaf);
+            applications=(
+                ModelSpec(Signal(cpu); name=:producer, on=One(id=:a)),
+                ModelSpec(Signal(cpu); name=:consumer, on=One(id=:b)),
+            ), environment=(duration=Hour(1),))
+        sim = run!(scene; executor)
+        @test backend.sizes == [2]
+        @test isempty(cpu)
+        @test final_state(sim, :b).output == 2.
+    end
+end
+
+struct ManualOnce <: AbstractBatch_Plant_TotalModel end
+PSE.inputs_(::ManualOnce) = NamedTuple()
+PSE.outputs_(::ManualOnce) = (steps=0,)
+function PSE.run!(::ManualOnce, status, env, constants, context)
+    iszero(status.steps) && run_call!(context, :leaves; publish=true)
+    status.steps += 1
+    return nothing
+end
+
+@testset "Strict GPU allows scalar models, rejects fallback and checks each advance" begin
+    backend = TestBackend(Int[])
+    executor = PSE.GPU(; backend, strict=true)
+    trace = Trace()
+    sim = run!(pooled_scene(trace); executor, steps=2)
+    @test trace == fill((:gpu, [:a1, :a2, :b1]), 2)
+    @test final_state(sim, :scene).total == 27
+
+    # Declined by batch_available and by run_batch! during preparation.
+    for scene in (mixed_scene(Trace()), pooled_scene(Trace(); rate=0f0))
+        @test_throws "declined a batch" run!(scene; executor)
+    end
+
+    # Only the manual call has a device method, and it runs once. Strict mode
+    # must work without the optional performance counters.
+    scene = CompositeModel(Object(:plant; scale=:Plant),
+        Object(:leaf; scale=:Leaf, parent=:plant);
+        applications=(
+            ModelSpec(ManualOnce(); name=:controller, on=One(scale=:Plant),
+                calls=(leaves=Many(scale=:Leaf, within=Subtree(), application=:signal),)),
+            ModelSpec(Signal(Int[]); name=:signal, on=Many(scale=:Leaf)),
+        ), environment=(duration=Hour(1),))
+    manual = run!(scene; executor, steps=0)
+    step!(manual)
+    @test backend.sizes == [1]
+    @test final_state(manual, :leaf).output == 2.
+    @test_throws "No GPU batch ran" step!(manual)
+end
+
 function growing_scene(trace; rate=2.0f0)
     return CompositeModel(Object(:first; scale=:Leaf);
         applications=(ModelSpec(Growth(rate, trace); name=:growth, on=Many(scale=:Leaf)),),

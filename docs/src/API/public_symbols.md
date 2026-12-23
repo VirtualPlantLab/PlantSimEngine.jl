@@ -43,6 +43,9 @@ explains the functions and their requirements in detail.
 
 Use the qualified names `PlantSimEngine.CPU`, `PlantSimEngine.GPU` and
 `PlantSimEngine.Auto` for [batch execution](../guides/modelers/batch_execution.md).
+`PlantSimEngine.available_devices()` reports the CPU and loaded, functional GPU backends.
+Use `PlantSimEngine.gpu_device_key` to identify a backend's current device
+and `PlantSimEngine.gpu_vector` to allocate its buffers.
 Model packages can extend `PlantSimEngine.run_batch!` and
 `PlantSimEngine.batch_available` on a `PlantSimEngine.ModelBatch`.
 Return `PlantSimEngine.BatchUnavailable()` to decline during read-only preparation.

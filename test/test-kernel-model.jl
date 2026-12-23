@@ -3,6 +3,22 @@ using PlantSimEngine, Dates, Test
 import KernelAbstractions
 const PSE = PlantSimEngine
 
+@testset "GPU selection with optional drivers" begin
+    @test first(PSE.available_devices()) == :CPU
+    @test isnothing(PSE._unique_gpu(identity, (nothing, nothing)))
+    @test PSE._unique_gpu(identity, (nothing, :example, nothing)) === :example
+    @test_throws "Multiple GPU backends" PSE._unique_gpu(identity, (:first, :second))
+    @test_throws ArgumentError PSE._resolve_batch_executor(PSE.GPU(:unknown))
+    @test_throws ArgumentError PSE._resolve_batch_executor(PSE.Auto(backend=:unknown))
+    @test_throws ArgumentError PSE._resolve_batch_executor(PSE.GPU(PSE.CPU()))
+    @test_throws ArgumentError PSE._resolve_batch_executor(PSE.GPU(KernelAbstractions.CPU()))
+    if PSE.available_devices() == (:CPU,)
+        @test isnothing(PSE._resolve_batch_executor(PSE.GPU()).backend)
+        @test isnothing(PSE._resolve_batch_executor(PSE.Auto()).backend)
+        @test_throws "No GPU backend" PSE._resolve_batch_executor(PSE.GPU(strict=true))
+    end
+end
+
 PSE.@process "kernel_balance" verbose=false
 PSE.@process "kernel_response" verbose=false
 PSE.@process "kernel_factor" verbose=false

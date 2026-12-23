@@ -1477,6 +1477,7 @@ mutable struct Simulation{S,CS,EB,EP,OR,TS,DT,R,C,P}
 end
 
 include("batch_execution.jl")
+include("gpu_backends.jl")
 include("execution_batch_schemas.jl")
 include("execution_extension_intents.jl")
 
@@ -8020,12 +8021,15 @@ function _simulation_step_range(simulation::Simulation, steps::Integer)
 end
 
 function _continue_scene!(simulation::Simulation, steps::Integer)
+    executor = simulation.temporal_streams.executor
+    before = _gpu_batch_count(executor)
     for step in _simulation_step_range(simulation, steps)
         _refresh_timeline!(simulation, simulation.execution_plan.topology)
         _run_model_execution_step!(simulation, step)
         simulation.current_step = step
     end
     _refresh_timeline!(simulation, simulation.execution_plan.topology)
+    _check_gpu_execution(executor, before, steps)
     return simulation
 end
 
@@ -8458,7 +8462,8 @@ function run!(
     performance::Bool=false,
     executor::Union{Nothing,BatchExecutor}=nothing,
 )
-    simulation = _prepare_simulation!(model; steps, constants, outputs, performance, executor)
+    resolved = _resolve_batch_executor(executor)
+    simulation = _prepare_simulation!(model; steps, constants, outputs, performance, executor=resolved)
     return _continue_scene!(simulation, steps)
 end
 
@@ -8579,7 +8584,8 @@ function _prepare_simulation!(
         started_at,
     )
     # The simulation owns its history directory; ordinary execution keeps Any.
-    temporal_streams = RuntimeStorage(Dict{Tuple{Symbol,ObjectId,Symbol},H}(), model.registry.objects, executor)
+    temporal_streams = RuntimeStorage(Dict{Tuple{Symbol,ObjectId,Symbol},H}(), model.registry.objects,
+        _track_batch_executor(executor))
     _initialize_model_output_streams!(
         temporal_streams,
         compiled,

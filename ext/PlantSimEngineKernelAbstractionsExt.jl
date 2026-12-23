@@ -4,6 +4,15 @@ import PlantSimEngine as PSE
 import KernelAbstractions as KA
 using KernelAbstractions: @kernel, @index, @private
 
+function PSE._resolve_gpu(backend::KA.Backend)
+    backend isa KA.CPU && throw(ArgumentError("Use PlantSimEngine.CPU() for CPU batches."))
+    KA.functional(backend) === false && throw(ArgumentError("The selected backend is unavailable."))
+    return backend
+end
+PSE.gpu_device_key(backend::KA.Backend) = (backend, KA.device(backend))
+PSE.gpu_vector(backend::KA.Backend, ::Type{T}, n::Int) where {T} =
+    KA.allocate(backend, T, (n,))
+
 @kernel function _model_kernel!(outputs, rows, constants, names)
     # The storage lifetime is a single work item. A mutable heap object here
     # would exhaust the device allocation pool over repeated launches.

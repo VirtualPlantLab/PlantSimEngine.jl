@@ -47,6 +47,40 @@ may change the choice. With `performance=true`, the counters
 `Advanced.runtime_performance(sim).counts` count scheduled collective kernels.
 They exclude nested calls.
 
+## Choose a GPU
+
+Install the Julia package for your hardware in the simulation project.
+On an Apple silicon Mac, for instance, load Metal before running a scene
+that has a GPU method.
+
+```julia
+using PlantSimEngine
+import Metal
+const PSE = PlantSimEngine
+PSE.available_devices()  # (:CPU, :Metal) on a working Mac
+sim = run!(scene; executor=PSE.GPU(strict=true), performance=true)
+get(PSE.Advanced.runtime_performance(sim).counts, :scheduled_gpu_batches, 0)
+```
+
+For NVIDIA, AMD or Intel, replace `import Metal` with `import CUDA`,
+`import AMDGPU` or `import oneAPI`. KernelAbstractions and the drivers are
+optional. If your driver version leaves KernelAbstractions unloaded, add
+it to your project and run `import KernelAbstractions` as well.
+
+`available_devices()` lists functional drivers already loaded in Julia.
+Each name uses the driver's current device. Choose the physical card in
+the driver before calling `run!`. With a single driver, `GPU()` and `Auto()`
+pick it automatically. With several, specify e.g. `PSE.GPU(:CUDA)` or
+`PSE.Auto(backend=:CUDA, min_batch_size=256)`. An explicit unavailable
+name raises an error. You can also pass a concrete backend object.
+
+With no driver, the ordinary GPU preference allows CPU fallback. Strict
+mode raises an error before simulation if there is no device, or when
+a matching GPU method declines a batch. CPU-only models can still run
+alongside the GPU. Each nonempty `run!`, `step!` or `continue!` must
+complete at least one GPU batch, including manual calls. This last check
+happens **after** the advance and does not undo changes.
+
 ## Provide a collective method
 
 Keep the scalar method and add an optional method for the same model type.
@@ -105,19 +139,22 @@ Applications with hard calls keep their own batches.
 
 ## Add a device method
 
-The [Metal example](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/main/examples/batch_processing/metal.jl)
+The [GPU example](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/main/examples/batch_processing/gpu.jl)
 implements `PSE.run_batch!(batch::PSE.ModelBatch{<:CappedResponse}, ::PSE.GPU)`.
 It gathers numerical inputs and parameters in row order, launches a
 KernelAbstractions kernel, waits for completion and writes the results back to
 the same rows. The example uses its own Julia environment for the optional
 packages. The model package chooses the precision and manages device memory.
 
-A matching method can decline a whole batch before writing anything. For
-example, after importing Metal you could check both the device and the input type.
+The executor carries the resolved backend. Use `PSE.gpu_vector(gpu.backend, T, n)`
+to allocate device storage and include `PSE.gpu_device_key(gpu.backend)` in
+the workspace key. For model packages, define the device method in a
+KernelAbstractions extension with a `PSE.GPU{<:KernelAbstractions.Backend}`
+argument. A matching method can decline a whole batch before writing anything.
 
 ```julia
-PSE.batch_available(batch::PSE.ModelBatch{<:CappedResponse}, ::PSE.GPU) =
-    Metal.functional() && all(row -> row.status.aPPFD isa Float32, batch)
+PSE.batch_available(batch::PSE.ModelBatch{<:CappedResponse}, gpu::PSE.GPU) =
+    applicable(PSE.gpu_device_key, gpu.backend) && all(row -> row.status.aPPFD isa Float32, batch)
 ```
 
 This predicate must be read-only. You can also inspect the resolved child model
@@ -208,7 +245,7 @@ result
 ```
 
 With KernelAbstractions loaded, `PlantSimEngine.run_kernel!` runs that same
-step for each independent row. The [Metal adapter](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/main/examples/batch_processing/metal.jl)
+step for each independent row. The [GPU adapter](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/main/examples/batch_processing/gpu.jl)
 builds a vector of rows, transfers it, checks the backend and writes back the
 results. A row contains `model`, `status` and `environment`. The output is a
 vector of named tuples in the requested field order.

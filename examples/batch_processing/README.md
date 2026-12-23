@@ -1,6 +1,7 @@
 # Hello batch processing
 
-Run this from the repository root with the PlantSimEngine project active.
+Start at the repository root with the PlantSimEngine project active. This
+example needs only the CPU.
 
 ```julia
 include("examples/batch_processing/cpu.jl")
@@ -15,7 +16,7 @@ of 0.125 m². A downstream model multiplies the rate by this area.
 | --- | --- | --- | --- |
 | Default | 2 scalar calls | 2 scalar calls | 1 scalar call |
 | `executor=PlantSimEngine.CPU()` | 1 batch of 2 | 1 batch of 2 | 1 scalar call |
-| `executor=PlantSimEngine.GPU()` with Metal | 1 shared batch of 4 | same batch | 1 scalar call |
+| `executor=PlantSimEngine.GPU(strict=true)` | 1 shared batch of 4 | same batch | 1 scalar call |
 
 The scripts return the call log and check the five leaf uptake rates against
 `(0.5, 2, 0.5, 1, 2)` μmol CO₂ s⁻¹. Each cacao instance has its own application.
@@ -34,11 +35,40 @@ Pkg.instantiate()
 include("metal.jl")
 ```
 
-[The Metal implementation](metal.jl) packs the light and capacity of each
-leaf and keeps the call log on the CPU. `PlantSimEngine.run_kernel!` calls
-the ordinary `CappedResponse` method on the device. All four cacao leaves
-share one launch. The adapter writes each result back to its original leaf. It checks that both `GPU()` and `Auto(min_batch_size=4)` actually
-launch Metal kernels. A second check compares two steps of output history
-for 131 leaves, including a parameter override on one leaf and a partially
-filled final workgroup. These examples test dispatch and numerical agreement.
-They provide no timing or calibration data.
+## Choose a GPU driver
+
+[The Metal entry point](metal.jl) imports one driver. The driver loads
+KernelAbstractions and activates the PlantSimEngine extensions. To inspect
+device selection in a fresh session, run the following in this directory.
+
+```julia
+import PlantSimEngine as PSE
+import Metal
+PSE.available_devices()  # (:CPU, :Metal) with one functional Metal driver
+include("gpu.jl")
+
+BatchGPUExample.simulate(; executor=PSE.GPU(strict=true))
+BatchGPUExample.check(:Metal)
+```
+
+With one functional driver, `GPU(strict=true)` selects it automatically.
+When several drivers are available, use `GPU(:Metal; strict=true)` or name
+the driver you want. Strict mode rejects a declined GPU batch and requires
+at least one GPU batch during a nonempty run. The shade response and the
+uptake model still run on the CPU because they have no GPU method.
+
+For a different device, use an environment with the local PlantSimEngine
+checkout and its driver package. For example, replace `import Metal` with
+`import CUDA` and call `BatchGPUExample.check(:CUDA)`. The other driver
+names are `:AMDGPU` and `:oneAPI`.
+
+[The shared adapter](gpu.jl) uses the resolved backend to allocate buffers.
+It packs light and capacity for each leaf and keeps the log on the CPU.
+`PlantSimEngine.run_kernel!` calls the ordinary `CappedResponse` method on
+the device. The adapter writes each result back to its original leaf.
+
+`check` verifies one launch for all four cacao leaves with both strict GPU
+execution and `Auto(min_batch_size=4)`. It also compares two steps of output
+history with the scalar reference for 131 leaves, including a parameter
+override on one leaf and a partially filled final workgroup. These examples
+test dispatch and numerical agreement. They provide no timing or calibration data.

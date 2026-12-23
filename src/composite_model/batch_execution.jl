@@ -7,26 +7,61 @@ The default `run!(scene)` keeps scalar execution even when batch methods are loa
 struct CPU end
 
 """
-    PlantSimEngine.GPU()
+    PlantSimEngine.GPU(; backend=nothing, strict=false)
+    PlantSimEngine.GPU(backend; strict=false)
 
 Prefer a device implementation supplied by the model package. Try the CPU batch
 method and then the scalar kernel when no device method is available. The engine
 does not load a GPU library, transfer arrays or change numeric precision.
+
+Import the driver before `run!`. A single functional driver from
+`PlantSimEngine.available_devices()` is selected automatically. Choose a
+driver explicitly with e.g. `GPU(:CUDA)` when several are available, or
+pass a concrete backend. Without a driver, strict mode fails before setup.
+
+Set `strict=true` to reject fallback when a GPU method declines a batch. Models
+without a matching GPU method can still run on the CPU in a mixed scene. Each
+nonempty `run!` or `continue!` must complete at least one GPU batch, scheduled or
+called manually. This last check happens after execution and does not roll back
+changes to state. It is skipped for `steps=0`.
 """
-struct GPU end
+struct GPU{B}
+    backend::B
+    strict::Bool
+    accepted::Union{Nothing,Base.RefValue{Int}}
+end
+GPU(backend; strict::Bool=false) = GPU(backend, strict, nothing)
+GPU(; backend=nothing, strict::Bool=false) = GPU(backend; strict)
+
+# Never share a counter between simulations, even if they use the same GPU
+# preference. Strict mode does not require the performance instrumentation.
+@inline _track_batch_executor(executor) = executor
+@inline _track_batch_executor(executor::GPU) =
+    executor.strict ? GPU(executor.backend, true, Ref(0)) : executor
+@inline _gpu_batch_count(executor) = 0
+@inline _gpu_batch_count(executor::GPU) = isnothing(executor.accepted) ? 0 : executor.accepted[]
+@inline _check_gpu_execution(executor, before, steps) = nothing
+@inline function _check_gpu_execution(executor::GPU, before, steps)
+    if executor.strict && steps > 0 && _gpu_batch_count(executor) == before
+        throw(ArgumentError("No GPU batch ran during this advance. " *
+            "Check the loaded GPU extensions and the models scheduled for these steps."))
+    end
+    return nothing
+end
 
 """
-    PlantSimEngine.Auto(; min_batch_size=1)
+    PlantSimEngine.Auto(; min_batch_size=1, backend=nothing)
 
-Try `GPU()` on batches of at least `min_batch_size` targets and `CPU()` on smaller
+Try `GPU(backend)` on batches of at least `min_batch_size` targets and `CPU()` on smaller
 batches. The threshold is inclusive and counts all targets in a compatible
 GPU batch, including applications combined through [`batch_key`](@ref).
 """
-struct Auto
+struct Auto{B}
     min_batch_size::Int
-    function Auto(; min_batch_size::Integer=1)
+    backend::B
+    function Auto(; min_batch_size::Integer=1, backend=nothing)
         min_batch_size > 0 || throw(ArgumentError("min_batch_size must be positive"))
-        new(Int(min_batch_size))
+        new{typeof(backend)}(Int(min_batch_size), backend)
     end
 end
 
@@ -201,7 +236,8 @@ function _select_batch_executor(executor::BatchExecutor, targets)
     isempty(targets) && return nothing
     M = typeof(first(targets).model)
     if executor isa GPU || (executor isa Auto && length(targets) >= executor.min_batch_size)
-        _has_batch_method(M, GPU()) && return GPU()
+        gpu = executor isa GPU ? executor : GPU(executor.backend)
+        _has_batch_method(M, gpu) && return gpu
     end
     return _has_batch_method(M, CPU()) ? CPU() : nothing
 end
@@ -222,6 +258,10 @@ end
 function _run_prepared_batch!(rows, executor, performance=nothing, segments=nothing, owner=nothing)
     batch = ModelBatch{typeof(first(rows).model)}(rows, owner)
     if !batch_available(batch, executor) || run_batch!(batch, executor) isa BatchUnavailable
+        if executor isa GPU && executor.strict
+            throw(ArgumentError("The GPU method for $(typeof(first(batch).model)) " *
+                "declined a batch of $(length(batch)) targets. CPU fallback is disabled in strict mode."))
+        end
         if executor isa GPU && applicable(run_batch!, batch, CPU())
             # A GPU key grants no permission to combine applications on CPU.
             isnothing(segments) && return _run_prepared_batch!(rows, CPU(), performance, nothing, owner)
@@ -234,6 +274,9 @@ function _run_prepared_batch!(rows, executor, performance=nothing, segments=noth
             run!(row.model, row.status, row.environment, row.constants, row.context)
         end
         return nothing
+    end
+    if executor isa GPU && !isnothing(executor.accepted)
+        executor.accepted[] += 1
     end
     _runtime_performance_count!(performance,
         executor isa GPU ? :scheduled_gpu_batches : :scheduled_cpu_batches)
@@ -380,7 +423,12 @@ function _run_scheduled_pool!(requested::BatchExecutor, simulation, schedule, du
     isnothing(head) && return (false, start)
     model = first(head.targets).model
     M = typeof(model)
-    executor = requested isa Auto ? (_has_batch_method(M, GPU()) ? GPU() : CPU()) : requested
+    executor = if requested isa Auto
+        gpu = GPU(requested.backend)
+        _has_batch_method(M, gpu) ? gpu : CPU()
+    else
+        requested
+    end
     key = batch_key(model, executor)
     isnothing(key) && return (false, start)
     _has_batch_method(M, executor) || return (false, start)

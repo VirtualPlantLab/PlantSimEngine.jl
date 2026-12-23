@@ -287,8 +287,9 @@ its own model on the CPU. PlantSimEngine then uses all five results to
 calculate carbon uptake on the CPU.
 
 [Try the mixed CPU and GPU example](guides/modelers/batch_execution.md)
-on an Apple GPU, or run the same scene on the CPU. Both use the same
-`CompositeModel`. GPU execution requires a device method for the model.
+with your usual `CompositeModel`. Import the driver for your GPU and use
+`PlantSimEngine.GPU()` to accelerate models that provide a device method.
+The CPU installation needs no GPU packages.
 
 ## Compile and share your simulation
 
