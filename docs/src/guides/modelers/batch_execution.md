@@ -92,6 +92,12 @@ For NVIDIA, AMD or Intel, replace `import Metal` with `import CUDA`,
 optional. If your driver version leaves KernelAbstractions unloaded, add
 it to your project and run `import KernelAbstractions` as well.
 
+For NVIDIA, use CUDA.jl 6.6 or later in the 6.x series. Julia resolves
+the compatible KernelAbstractions version when you install CUDA.jl.
+With CUDA.jl 6.4, short simulations could pass before repeated batches
+exhausted the device heap. Other GPU drivers can still use
+KernelAbstractions 0.9.
+
 `available_devices()` lists functional drivers already loaded in Julia.
 Each name uses the driver's current device. Choose the physical card in
 the driver before calling `run!`. With a single driver, `GPU()` and `Auto()`

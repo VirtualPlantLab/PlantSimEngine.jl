@@ -38,7 +38,8 @@ PlantSimEngineSerializationExt = "Serialization"
 
 [compat]
 AMDGPU = "2"
-CUDA = "5, 6"
+# CUDA.jl 6.4 with KernelAbstractions 0.9 can exhaust the device heap on repeated batches.
+CUDA = "6.6"
 CSV = "0.10, 1.0"
 DataFrames = "1"
 Dates = "1.10"
