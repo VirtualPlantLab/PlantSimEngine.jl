@@ -62,10 +62,11 @@ checkout and its driver package. For example, replace `import Metal` with
 `import CUDA` and call `BatchGPUExample.check(:CUDA)`. The other driver
 names are `:AMDGPU` and `:oneAPI`.
 
-[The shared adapter](gpu.jl) uses the resolved backend to allocate buffers.
-It packs light and capacity for each leaf and keeps the log on the CPU.
-`PlantSimEngine.run_kernel!` calls the ordinary `CappedResponse` method on
-the device. The adapter writes each result back to its original leaf.
+[The shared example](gpu.jl) removes the diagnostic log from the device
+parameters. `PlantSimEngine.run_kernel_batch!` reads each leaf's light,
+uses its own capacity, runs the ordinary `CappedResponse` method and
+writes the result back to the original leaf. PlantSimEngine handles
+allocation, transfers and synchronization.
 
 `check` verifies one launch for all four cacao leaves with both strict GPU
 execution and `Auto(min_batch_size=4)`. It also compares two steps of output

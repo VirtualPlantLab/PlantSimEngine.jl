@@ -36,4 +36,6 @@ function PSE.run_kernel!(outputs::AbstractVector, rows::AbstractVector, constant
     return outputs
 end
 
+include("kernel_batch.jl")
+
 end

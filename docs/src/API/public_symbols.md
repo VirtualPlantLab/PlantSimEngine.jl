@@ -52,6 +52,8 @@ Return `PlantSimEngine.BatchUnavailable()` to decline during read-only preparati
 Use `PlantSimEngine.batch_key` to opt into sharing a batch across applications.
 `PlantSimEngine.batch_workspace!` provides reusable scratch buffers for a scheduled batch.
 Its optional `update` callback receives the previous workspace and a row mapping after growth or removal.
+`PlantSimEngine.run_kernel_batch!` builds and executes the bound tree of
+local unpublished calls. Inspect a tree with `PlantSimEngine.kernel_tree`.
 The experimental `PlantSimEngine.KernelModel`, `PlantSimEngine.kernel_step` and
 `PlantSimEngine.run_kernel!` reuse scalar model methods on independent rows.
 Use `PlantSimEngine.kernel_step!` for private storage in a custom kernel.

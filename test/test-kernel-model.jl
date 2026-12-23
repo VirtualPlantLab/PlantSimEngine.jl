@@ -273,3 +273,154 @@ end
 end
 
 end
+
+module BranchedKernelTests
+using PlantSimEngine, Dates, Test
+import KernelAbstractions
+const PSE = PlantSimEngine
+
+# The application names, call names and process names are deliberately distinct.
+PSE.@process "tree_net" verbose=false
+PSE.@process "tree_uptake" verbose=false
+PSE.@process "tree_efficiency" verbose=false
+PSE.@process "tree_loss" verbose=false
+struct Net <: AbstractTree_NetModel end
+struct Uptake <: AbstractTree_UptakeModel end
+struct Efficiency <: AbstractTree_EfficiencyModel
+    rate::Float32
+end
+struct Loss <: AbstractTree_LossModel end
+
+PSE.inputs_(::Net) = (area=Required(Float32),)
+PSE.inputs_(::Uptake) = (light=Required(Float32),)
+PSE.inputs_(::Efficiency) = (quality=Required(Float32),)
+PSE.inputs_(::Loss) = (cost=Required(Float32),)
+PSE.environment_inputs_(::Net) = (T=0f0,)
+PSE.outputs_(::Net) = (net=0f0, gross=0f0, factor=0f0, loss=0f0, accumulated=0f0)
+PSE.outputs_(::Uptake) = (gross=0f0, factor=0f0)
+PSE.outputs_(::Efficiency) = (factor=0f0,)
+PSE.outputs_(::Loss) = (loss=0f0,)
+
+const scalar_rows = Ref(0)
+function PSE.run!(::Net, s, env, constants, ctx)
+    ctx isa PSE.RunContext && (scalar_rows[] += 1)
+    run_call!(ctx, :income; sampled_environment=env, publish=false)
+    run_call!(ctx, :expense; sampled_environment=env, publish=false)
+    s.net = s.area * (s.gross - s.loss)
+    s.accumulated += s.net
+    return nothing
+end
+function PSE.run!(::Uptake, s, env, constants, ctx)
+    run_call!(ctx, :calibrate; sampled_environment=env, publish=false)
+    s.gross = s.light * s.factor
+    return nothing
+end
+function PSE.run!(m::Efficiency, s, env, constants, ctx)
+    s.factor = m.rate * s.quality
+    return nothing
+end
+function PSE.run!(::Loss, s, env, constants, ctx)
+    s.loss = env.T * s.cost
+    return nothing
+end
+
+const projected = Float32[]
+const revision = Ref(0)
+const wide = Ref(false)
+project(m) = m
+function project(m::Efficiency)
+    push!(projected, m.rate)
+    return iszero(m.rate) ? nothing : m
+end
+pack(::Net, s) = (area=wide[] ? Float64(s.area) : s.area, accumulated=s.accumulated)
+pack(::Uptake, s) = (light=s.light,)
+pack(::Efficiency, s) = (quality=s.quality,)
+pack(::Loss, s) = (cost=s.cost,)
+climate(row) = (T=row.environment.T,)
+
+function PSE.run_batch!(batch::PSE.ModelBatch{Net}, ::PSE.CPU)
+    calls = PSE.local_trials(batch)
+    @test all(c -> c.income.calls.calibrate.model isa Efficiency &&
+        c.expense.model isa Loss && isempty(c.expense.calls), calls)
+    if revision[] == 0
+        # All scalar inputs, weather fields and output defaults are declared.
+        return PSE.run_kernel_batch!(batch, KernelAbstractions.CPU(); model=project)
+    end
+    return PSE.run_kernel_batch!(batch, KernelAbstractions.CPU(); model=project,
+        inputs=pack, environment=climate, revision=revision[], outputs=PSE.outputs_(Net()))
+end
+
+leaf(id, area) = Object(id; scale=:Leaf, parent=:plant,
+    status=Status(; area, light=2f0, quality=1f0, cost=1f0))
+function scene(rate=5f0)
+    leaves = Many(scale=:Leaf)
+    local_call(app) = One(within=Self(), application=app)
+    template = CompositeModelTemplate((
+        ModelSpec(Net(); name=:balance, on=leaves,
+            calls=(income=local_call(:gain), expense=local_call(:charge))),
+        ModelSpec(Uptake(); name=:gain, on=leaves, calls=(calibrate=local_call(:scale),)),
+        ModelSpec(Efficiency(3f0); name=:scale, on=leaves),
+        ModelSpec(Loss(); name=:charge, on=leaves),
+    ))
+    plant = ObjectInstance(:plant, template; root=Object(:plant; scale=:Plant),
+        objects=(leaf(:a, 1f0), leaf(:b, 2f0)),
+        object_overrides=(Override(object=:b, application=:scale, model=Efficiency(rate)),))
+    return CompositeModel(plant; environment=[(T=t, duration=Hour(1)) for t in (1f0, 2f0, 3f0)])
+end
+
+function advance(; kwargs...)
+    model = scene()
+    sim = run!(model; outputs=:all, kwargs...)
+    model_status(model, :b).light = 4f0
+    continue!(sim)
+    remove_object!(model, :a)
+    register_object!(model, leaf(:c, 3f0))
+    continue!(sim)
+    return sim
+end
+
+@testset "Automatic kernel trees follow siblings, overrides and changing inputs" begin
+    reference = advance()
+    scalar_rows[] = 0
+    empty!(projected)
+    sim = advance(; executor=PSE.CPU())
+    @test scalar_rows[] == 0
+    @test projected == Float32[3, 5, 3] # Only the newborn needs a fresh projection.
+    @test isequal(collect_outputs(sim; sink=nothing), collect_outputs(reference; sink=nothing))
+    @test last.(outputs(sim)[(:plant__balance, ObjectId(:b), :net)]) == Float32[18, 36, 34]
+    @test last.(outputs(sim)[(:plant__balance, ObjectId(:b), :accumulated)]) == Float32[18, 54, 88]
+    @test final_state(sim, :c).net == 9f0
+end
+
+@testset "An unsupported grandchild declines the entire batch before any writes" begin
+    reference = run!(scene(0f0); outputs=:all)
+    scalar_rows[] = 0
+    empty!(projected)
+    sim = run!(scene(0f0); executor=PSE.CPU(), outputs=:all)
+    @test 0f0 in projected
+    @test scalar_rows[] == 2
+    @test isequal(collect_outputs(sim; sink=nothing), collect_outputs(reference; sink=nothing))
+end
+
+@testset "Parameter revisions and changes of input type refresh the affected workspace" begin
+    revision[] = 1
+    scalar_rows[] = 0
+    empty!(projected)
+    sim = run!(scene(); executor=PSE.CPU())
+    @test projected == Float32[3, 5]
+    revision[] += 1
+    continue!(sim)
+    @test projected == Float32[3, 5, 3, 5]
+    @test scalar_rows[] == 0
+
+    sim = run!(scene(); executor=PSE.CPU())
+    wide[] = true
+    continue!(sim)
+    @test scalar_rows[] == 2 # Decline before the first write.
+    continue!(sim)
+    @test scalar_rows[] == 2 # The new input type is now packed.
+    @test final_state(sim, :b).net == 14f0
+    wide[] = false
+    revision[] = 0
+end
+end

@@ -8,39 +8,19 @@ PSE.batch_key(::CappedResponse, ::PSE.GPU) = :capped_rate
 PSE.batch_available(::PSE.ModelBatch{<:CappedResponse}, gpu::PSE.GPU) =
     applicable(PSE.gpu_device_key, gpu.backend)
 
-function pack_leaf(row)
-    # Keep the diagnostic log on the host. The same scalar run! method
-    # sees one independent leaf with an immutable parameter set.
-    model = PSE.KernelModel(CappedResponse(row.model.capacity, nothing))
-    status = (aPPFD=row.status.aPPFD, assimilation=0f0)
-    return (; model, status, environment=nothing)
-end
+# Only the capacity belongs on the device. PlantSimEngine can derive all
+# numerical inputs and outputs from the ordinary model declarations.
+parameters(m::CappedResponse) = CappedResponse(m.capacity, nothing)
+parameters(m) = nothing
 
 function PSE.run_batch!(batch::PSE.ModelBatch{<:CappedResponse}, gpu::PSE.GPU)
-    backend = gpu.backend  # PlantSimEngine resolved the driver before dispatch.
-    n = length(batch)
-    input_type = typeof(pack_leaf(first(batch)))
-    output_type = typeof((assimilation=0f0,))
-    key = (PSE.gpu_device_key(backend), input_type, output_type)
-    buffers = PSE.batch_workspace!(batch, key) do
-        (; inputs=Vector{input_type}(undef, n), outputs=Vector{output_type}(undef, n),
-            rows=PSE.gpu_vector(backend, input_type, n),
-            results=PSE.gpu_vector(backend, output_type, n))
-    end
-
-    # Refill live inputs even when the workspace is reused across steps.
-    map!(pack_leaf, buffers.inputs, batch)
-    copyto!(buffers.rows, buffers.inputs)
-    PSE.run_kernel!(buffers.results, buffers.rows, nothing, Val((:assimilation,)); workgroupsize=32)
-    copyto!(buffers.outputs, buffers.results)
-    for (row, value) in zip(batch, buffers.outputs)
-        row.status.assimilation = value.assimilation
-    end
-    push!(first(batch).model.log, (:gpu, n))
+    result = PSE.run_kernel_batch!(batch, gpu.backend; model=parameters)
+    result isa PSE.BatchUnavailable && return result
+    push!(first(batch).model.log, (:gpu, length(batch)))
     return nothing
 end
 
-# Cross several 32-thread workgroups, including an incomplete final group.
+# Cross the default workgroup boundary, including an incomplete final group.
 # An override within this one application changes the cap on leaf 2 only.
 function check_workgroups(executor)
     n = 131

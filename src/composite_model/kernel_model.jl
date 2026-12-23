@@ -102,3 +102,39 @@ of independent rows with fields `model` (a [`KernelModel`](@ref)), `status` and
 synchronizes before returning. The caller handles transfers and publication.
 """
 function run_kernel! end
+
+"""
+    PlantSimEngine.run_kernel_batch!(batch, backend; outputs=nothing, inputs=...,
+        model=identity, environment=..., constants=nothing, validate=..., revision=nothing)
+
+Implement a root model's `run_batch!` with its ordinary scalar methods and
+the resolved graph. Pass a KernelAbstractions backend, e.g. `gpu.backend`.
+The engine builds one [`KernelModel`](@ref) per object, groups concrete trees,
+packs current data, launches the kernel and writes the root outputs back.
+
+For simple numerical models the defaults read each model's `inputs_`, use
+the root's `environment_inputs_` and carry forward each row's live outputs.
+Supply projections for other precision, shared inputs, environment fields
+needed by children or values computed by a parent during an iteration.
+
+- `model(m)` projects each model to immutable, device-compatible parameters.
+  Use `model(m, call_names)` to check the resolved child names as well.
+  Return `nothing` to decline an unsupported model. The projection is cached.
+  If a parameter can change in place without a rebind, pass an immutable
+  `revision` and change it whenever the projected parameters change.
+- `inputs(m, status)` returns a named tuple of live external inputs for that
+  model. Use distinct names and omit values computed within the kernel.
+- `environment(row)` projects the sampled weather to a named tuple. It must
+  depend only on `row.environment`. Shared samples are packed once.
+- An explicit `outputs` tuple supplies fixed initial values for every root
+  output. Include any state carried across steps in `inputs` in that case.
+  Supply device-compatible `constants` shared by all rows if needed.
+- `validate(result, object_id)` can throw before any results are published.
+
+Opt in only for independent rows whose entire call tree executes local
+`One(Self())` trials with `publish=false` and the same sampled environment.
+Every child must execute at least once. All projections must be read-only.
+Unsupported bindings or an input or weather projection returning `nothing`
+decline the entire batch before launch. A failed launch is never replayed.
+"""
+function run_kernel_batch! end

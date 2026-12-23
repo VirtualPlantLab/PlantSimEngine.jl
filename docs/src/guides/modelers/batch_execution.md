@@ -139,18 +139,42 @@ Applications with hard calls keep their own batches.
 
 ## Add a device method
 
-The [GPU example](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/main/examples/batch_processing/gpu.jl)
-implements `PSE.run_batch!(batch::PSE.ModelBatch{<:CappedResponse}, ::PSE.GPU)`.
-It gathers numerical inputs and parameters in row order, launches a
-KernelAbstractions kernel, waits for completion and writes the results back to
-the same rows. The example uses its own Julia environment for the optional
-packages. The model package chooses the precision and manages device memory.
+For an independent numerical model, delegate the batch to
+`run_kernel_batch!` in the package's optional KernelAbstractions extension.
 
-The executor carries the resolved backend. Use `PSE.gpu_vector(gpu.backend, T, n)`
-to allocate device storage and include `PSE.gpu_device_key(gpu.backend)` in
-the workspace key. For model packages, define the device method in a
-KernelAbstractions extension with a `PSE.GPU{<:KernelAbstractions.Backend}`
-argument. A matching method can decline a whole batch before writing anything.
+```julia
+import KernelAbstractions as KA
+
+function PSE.run_batch!(batch::PSE.ModelBatch{<:MyModel}, gpu::PSE.GPU{<:KA.Backend})
+    return PSE.run_kernel_batch!(batch, gpu.backend)
+end
+```
+
+This opt-in assumes that the concrete models contain only device-compatible
+parameters, their scalar methods can run on the device, and the declared
+inputs and live outputs give the complete private state. Each work item
+uses the root's declared environment fields and receives `nothing` for constants
+unless you pass them explicitly. Choose your own projections for other data
+layouts or precision.
+
+The [cacao example](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/main/examples/batch_processing/gpu.jl)
+has a host-side log. Its only custom projection removes that log before
+sending each model to the device.
+
+```julia
+parameters(m::CappedResponse) = CappedResponse(m.capacity, nothing)
+parameters(m) = nothing
+
+function PSE.run_batch!(batch::PSE.ModelBatch{<:CappedResponse}, gpu::PSE.GPU)
+    result = PSE.run_kernel_batch!(batch, gpu.backend; model=parameters)
+    result isa PSE.BatchUnavailable && return result
+    push!(first(batch).model.log, (:gpu, length(batch)))
+    return nothing
+end
+```
+
+The example checks the backend before invoking this method. A matching
+method can also decline a batch when an input has an unsupported type.
 
 ```julia
 PSE.batch_available(batch::PSE.ModelBatch{<:CappedResponse}, gpu::PSE.GPU) =
@@ -169,6 +193,11 @@ usual fallback. Make this decision before launching a kernel, modifying a
 status, recording a trial or making any other observable change.
 
 ## Reuse device buffers
+
+`run_kernel_batch!` handles device storage and transfers automatically.
+For a custom implementation, use `PSE.gpu_vector(gpu.backend, T, n)`
+to allocate device storage and include `PSE.gpu_device_key(gpu.backend)`
+in the workspace key.
 
 Inside `run_batch!`, ask for scratch space with a key that identifies the
 backend, device and data layout. For example, a CPU method can reuse a vector.
@@ -228,12 +257,66 @@ of every target before the first write. It then exposes the rows through
 an indexed view, so the weather and constants are stored once per batch.
 Spatial samplers can still supply a different weather row for each leaf.
 
-## Compile the same model for a device
+## Run local dependencies in one kernel
 
-Try one row from the cacao example on the CPU first. The first argument to
-`KernelModel` is the same model that implements `run!`. Passing `nothing` to
-`CappedResponse` disables the host log. Every field the method reads or writes
-has an initial value and a fixed type.
+Consider a leaf energy balance that calls photosynthesis at every iteration.
+Photosynthesis in turn calls stomatal conductance. Declare these dependencies
+as usual. Only the scheduled energy balance needs the batch method.
+PlantSimEngine follows the bound call names, including siblings, and builds
+a concrete tree from the models selected for each leaf. Each GPU work item
+executes the original scalar methods with a private status. Repeated trials
+stay inside the kernel. PlantSimEngine writes the accepted outputs back to
+the correct objects and records the child executions on the host.
+
+Use this approach only for independent objects where **every** declared
+child executes at least once as a local, unpublished `One` call within
+`Self()`. Children must share state, receive the parent's sampled environment
+and call their own children with `publish=false` too. A graph alone cannot
+guarantee that a method always runs each child. Keep conditional, nonlocal
+or independently publishing calls on their ordinary execution path.
+
+### Choose projections only where needed
+
+The optional keywords separate scientific choices from the launch.
+
+| Keyword | Role |
+| --- | --- |
+| `model` | Convert one model's parameters, or return `nothing` to decline the entire batch. A two-argument method also receives the bound child names. |
+| `inputs` | Read live external inputs from each model's own status and return a named tuple. |
+| `environment` | Convert the root's sampled environment once for a shared sample or for each spatial sample. |
+| `constants` | Supply immutable constants shared by the batch. |
+| `outputs` | Supply fixed initial values in declaration order for outputs overwritten each step. The default carries each object's live outputs forward. |
+| `validate` | Check each result and object ID before any write-back. Throw on invalid results. |
+| `revision` | Change this immutable key if a parameter used by `model` changes in place without a rebind. |
+
+For example, a photosynthesis model that reads leaf temperature from the energy
+balance may need only `aPPFD` from its own status. A model that prescribes
+assimilation can return an empty named tuple. The engine merges external
+inputs into one private state. Give them distinct names and omit values
+produced inside the iteration. Returning `nothing` from an input or weather
+projection declines the batch before launch. A failed launch is never replayed.
+
+The engine groups trees with the same concrete type for a single launch.
+Parameters may differ across leaves. A different photosynthesis or stomatal
+model type gets a separate launch. On the first use of a scheduled batch the
+engine checks the local bindings and copies the projected models to the
+device. The next step updates live data. Adding or removing an organ refreshes
+affected rows and retains unchanged model trees when a reliable mapping exists.
+
+### Inspect a tree on the host
+
+Inside a custom batch method, you can inspect the resolved calls and
+build the tree explicitly for debugging.
+
+```julia
+calls = PSE.local_trials(batch)
+isnothing(calls) && return PSE.BatchUnavailable()
+tree = PSE.kernel_tree(identity, batch[1].model, calls[1])
+```
+
+Use a projection in place of `identity` for models with host-only fields.
+The lower-level `PSE.kernel_step` runs one such tree on the CPU. For instance,
+you can try a single cacao leaf with the diagnostic log disabled.
 
 ```@example mixed_batch
 leaf = BatchCPUExample.CappedResponse(16f0, nothing)
@@ -244,77 +327,8 @@ result = PlantSimEngine.kernel_step(model, initial, nothing, nothing, Val((:assi
 result
 ```
 
-With KernelAbstractions loaded, `PlantSimEngine.run_kernel!` runs that same
-step for each independent row. The [GPU adapter](https://github.com/VirtualPlantLab/PlantSimEngine.jl/blob/main/examples/batch_processing/gpu.jl)
-builds a vector of rows, transfers it, checks the backend and writes back the
-results. A row contains `model`, `status` and `environment`. The output is a
-vector of named tuples in the requested field order.
-
-### Keep a local trial inside a single kernel
-
-A leaf energy balance can call photosynthesis repeatedly as it updates leaf
-temperature. Photosynthesis can in turn call a stomatal model. If all three
-share the same leaf state, the model package can prepare a concrete tree
-for each row.
-
-```julia
-law = PSE.KernelModel(stomata)
-photo = PSE.KernelModel(photosynthesis; stomatal_conductance=law)
-tree = PSE.KernelModel(balance; photosynthesis=photo)
-```
-
-The child names match the symbols passed to `call_model` and `run_call!`.
-Julia specializes the kernel on the concrete models. Two leaves can have
-different parameter values in the same launch. Group different concrete
-trees into separate launches.
-
-Inside `run_batch!`, request the local calls in order. Each row gives you the
-two child models and their live inputs.
-
-```julia
-trials = PSE.local_trials(batch, (:photosynthesis, :stomatal_conductance))
-isnothing(trials) && return PSE.BatchUnavailable()
-photo, law = trials[1]
-photo.model, law.model, photo.status.aPPFD
-```
-
-The scheduler already knows which object each call targets. On first use
-the engine checks that the two calls can share local state. A scheduled
-batch reuses the resulting links across steps. After a targeted change,
-only new and affected rows need their links resolved again. Manual batches
-and pooled applications prepare the links for each invocation.
-
-When every row has executed the whole chain, validate all results, then
-call `PSE.record_trials!(trials)` once before updating live statuses.
-This tells the engine which evaluations are out of date. To inspect an
-individual call, use `PSE.local_trial(row.context, :photosynthesis)` and
-`PSE.record_trial!` for each executed child instead.
-
-### Keep model parameters on the device
-
-A model package can use a custom kernel to keep a vector of model trees
-on the device while updating a smaller array of inputs. Use
-`PSE.kernel_step!` with private storage inside the kernel. For example,
-when every leaf shares the same weather and `initial` contains all typed
-status fields, one work item can supply its own irradiance.
-
-```julia
-@kernel function canopy!(out, trees, light, initial, weather, constants)
-    storage = @private typeof(initial) (1,)
-    i = @index(Global, Linear)
-    state = merge(initial, (; aPPFD=light[i]))
-    out[i] = PSE.kernel_step!(storage, trees[i], state, weather, constants, Val((:A,)))
-end
-```
-
-For spatial weather, supply the sample for the current leaf. Once the device
-has finished, copy the requested fields back to the corresponding rows.
-The model author remains responsible for all declared outputs.
-
-!!! compat "Experimental model kernels"
-    The device context supports local unpublished calls with an explicit
-    `sampled_environment` and `publish=false`. The models must share scalar
-    fields and use operations supported by the device. Scheduling, temporal
-    resampling, logging, object changes and output publication stay on the
-    host. A model package still provides the batch adapter and decides
-    which combinations it can safely run.
+For a custom kernel, `PSE.kernel_step!` accepts private storage. The
+lower-level `PSE.run_kernel!` launches already packed rows. With either
+custom approach, validate all results, then call `PSE.record_trials!(calls)`
+once before updating live statuses if every child ran. `run_kernel_batch!`
+already performs those steps.
