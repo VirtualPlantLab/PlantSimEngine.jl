@@ -1729,7 +1729,7 @@ end
     @test ordered_binding.source_application_ids == [:source_b]
 end
 
-@testset "immutable application plans survive lifecycle target refresh" begin
+@testset "read-only application plans survive lifecycle target refresh" begin
     model = CompositeModel(
         Object(:plant; scale=:Plant);
         applications=(
@@ -1747,11 +1747,12 @@ end
     application_plan = application.plan
     application_schedule = scenario_plan.application_schedule
 
-    @test !ismutabletype(typeof(scenario_plan))
-    @test !ismutabletype(typeof(application_plan))
-    @test ismutabletype(typeof(application_schedule))
-    @test all(name -> isconst(typeof(application_schedule), name),
-        fieldnames(typeof(application_schedule)))
+    # Each index should point at the same read-only record, including after
+    # a lifecycle refresh. Julia stores mutable structs by reference.
+    for record in (scenario_plan, application_plan, application_schedule)
+        @test ismutabletype(typeof(record))
+        @test all(name -> isconst(typeof(record), name), fieldnames(typeof(record)))
+    end
     @test !ismutabletype(typeof(only(application_schedule.entries)))
     @test ismutabletype(typeof(application))
     @test isconst(typeof(application), :plan)
@@ -1816,6 +1817,8 @@ end
     compiled = Advanced.refresh_bindings!(model)
     scenario_plan = compiled.scenario_plan
     input_plan = only(scenario_plan.input_plans)
+    @test ismutabletype(typeof(input_plan))
+    @test all(name -> isconst(typeof(input_plan), name), fieldnames(typeof(input_plan)))
     @test input_plan.slot == 1
     @test input_plan.application_slot == 2
     @test input_plan.application_id == :leaf_consumer

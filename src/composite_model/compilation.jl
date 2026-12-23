@@ -1,19 +1,22 @@
+# Compiled plans have a single owner and read-only fields. Store them by
+# reference so a scenario and its bindings can share the same declarations
+# without inlining large heterogeneous tuples in every compiled caller.
 """
-Immutable scenario-level metadata for one model application. Runtime object
+Read-only scenario metadata for one model application. Runtime object
 membership is stored separately in [`CompiledModelApplication`](@ref).
 """
-struct CompiledApplicationPlan{S,AT,TM,TS,CL,P,CP}
-    slot::Int
-    id::Symbol
-    spec::S
-    process::Symbol
-    name::Union{Nothing,Symbol}
-    applies_to::AT
-    target_matcher::TM
-    timestep::TS
-    clock::CL
-    ports::P
-    call_plans::CP
+mutable struct CompiledApplicationPlan{S,AT,TM,TS,CL,P,CP}
+    const slot::Int
+    const id::Symbol
+    const spec::S
+    const process::Symbol
+    const name::Union{Nothing,Symbol}
+    const applies_to::AT
+    const target_matcher::TM
+    const timestep::TS
+    const clock::CL
+    const ports::P
+    const call_plans::CP
 end
 
 """
@@ -68,24 +71,24 @@ _input_route_input(::InputRouteTag{INPUT}) where {INPUT} = INPUT
 _input_route_source(::InputRouteTag{INPUT,SOURCE}) where {INPUT,SOURCE} = Val(SOURCE)
 _input_route_from_status(::InputRouteTag{INPUT,SOURCE,FROM_STATUS}) where {INPUT,SOURCE,FROM_STATUS} = FROM_STATUS
 
-"""Immutable authored input declaration and reference-access recipe."""
-struct CompiledModelInputPlan{TAG,SEL,M,OA,PSA,W,RT<:Tuple}
-    route::TAG
-    slot::Int
-    application_slot::Int
-    application_id::Symbol
-    input::Symbol
-    selector::SEL
-    matcher::M
-    origin::Symbol
-    order_after_application_ids::OA
-    source_var::Symbol
-    process::Union{Nothing,Symbol}
-    application::Union{Nothing,Symbol}
-    potential_source_application_ids::PSA
-    breaks_same_step_cycle::Bool
-    window::W
-    reference_types::Type{RT}
+"""Read-only authored input declaration and reference-access recipe."""
+mutable struct CompiledModelInputPlan{TAG,SEL,M,OA,PSA,W,RT<:Tuple}
+    const route::TAG
+    const slot::Int
+    const application_slot::Int
+    const application_id::Symbol
+    const input::Symbol
+    const selector::SEL
+    const matcher::M
+    const origin::Symbol
+    const order_after_application_ids::OA
+    const source_var::Symbol
+    const process::Union{Nothing,Symbol}
+    const application::Union{Nothing,Symbol}
+    const potential_source_application_ids::PSA
+    const breaks_same_step_cycle::Bool
+    const window::W
+    const reference_types::Type{RT}
 end
 
 @inline function Base.getproperty(plan::CompiledModelInputPlan, name::Symbol)
@@ -819,27 +822,27 @@ struct CompiledScenarioAuthoring{M,S}
 end
 
 """
-Immutable application, dependency-declaration, and timeline metadata shared by
+Read-only application, dependency-declaration, and timeline metadata shared by
 every lifecycle refresh of a compiled scenario.
 """
-struct CompiledScenarioPlan{SA,AP,AI,ATI,IP,IPI,IR,CP,CPI,DOP,CO,MA,AC,AO,OAP,AS,TL}
-    authoring::SA
-    applications::AP
-    applications_by_id::AI
-    application_target_candidates::ATI
-    input_plans::IP
-    input_plans_by_application::IPI
-    input_recipes_by_application::IR
-    call_plans::CP
-    call_plans_by_application::CPI
-    distributed_output_plans::DOP
-    call_owners::CO
-    manual_application_ids::MA
-    application_children::AC
-    application_order::AO
-    ordered_application_plans::OAP
-    application_schedule::AS
-    timeline::TL
+mutable struct CompiledScenarioPlan{SA,AP,AI,ATI,IP,IPI,IR,CP,CPI,DOP,CO,MA,AC,AO,OAP,AS,TL}
+    const authoring::SA
+    const applications::AP
+    const applications_by_id::AI
+    const application_target_candidates::ATI
+    const input_plans::IP
+    const input_plans_by_application::IPI
+    const input_recipes_by_application::IR
+    const call_plans::CP
+    const call_plans_by_application::CPI
+    const distributed_output_plans::DOP
+    const call_owners::CO
+    const manual_application_ids::MA
+    const application_children::AC
+    const application_order::AO
+    const ordered_application_plans::OAP
+    const application_schedule::AS
+    const timeline::TL
 end
 
 
@@ -2498,19 +2501,16 @@ function _push_observed_manual_call_binding_index!(
     return index
 end
 
+_single_call_target(binding) =
+    binding.multiplicity != :many && length(binding.callee_application_ids) == 1
+
 function _call_binding_target_matches(
     binding,
     application,
     object_id::ObjectId,
 )
-    return (binding.multiplicity != :many &&
-            length(binding.callee_application_ids) == 1) ||
-           first(
-               _sorted_object_id_position(
-                   application.target_ids,
-                   object_id,
-               ),
-           )
+    return _single_call_target(binding) ||
+           first(_sorted_object_id_position(application.target_ids, object_id))
 end
 
 function _index_observed_manual_call_binding_application_targets!(
@@ -2520,8 +2520,7 @@ function _index_observed_manual_call_binding_application_targets!(
     callee_application_id::Symbol,
     application_target_ids,
 )
-    if binding.multiplicity != :many &&
-       length(binding.callee_application_ids) == 1
+    if _single_call_target(binding)
         for callee_object_id in binding.callee_object_ids
             _push_observed_manual_call_binding_index!(
                 index,
@@ -10161,15 +10160,13 @@ function _compile_model_call_bindings(
         plans_by_application, keytype(model.registry.objects),
     )
     for partial_application in applications
-        Base.@inline _with_model_application(
-            applications_by_id, partial_application, by_object, plans_by_application,
-        ) do application, application_objects, application_plans
-            id = application.id
-            return Base.@inline _with_metadata_entry(
-                _compile_application_call_bindings!, application_plans, id,
-                bindings, model, id, application.target_ids, application_objects,
-            )
+        id, targets = Base.@inline _with_model_application(applications_by_id, partial_application) do application
+            (application.id, application.target_ids)
         end
+        Base.@inline _with_metadata_entry(
+            _compile_application_call_bindings!, plans_by_application, id,
+            bindings, model, id, targets, by_object,
+        )
     end
     return bindings
 end

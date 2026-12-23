@@ -3916,9 +3916,13 @@ end
 
 # Preserve the binding's ID domain even when all selected values happen to
 # belong to one family, or when an application has no matching target.
-function _call_target_ids_for_application(binding, application)
-    return filter(binding.callee_object_ids) do id
-        _call_binding_target_matches(binding, application, id)
+_call_target_ids_for_application(binding, application) =
+    _call_target_ids_for_application(binding.callee_object_ids, _single_call_target(binding), application)
+
+function _call_target_ids_for_application(ids, single::Bool, application)
+    single && return copy(ids)
+    return filter(ids) do id
+        first(_sorted_object_id_position(application.target_ids, id))
     end
 end
 
@@ -3932,10 +3936,14 @@ function _compiled_call_execution_batches(
     owner = _execution_call_owner(binding)
     admission = _call_cohort_admission(batch_schema,cohort_schema)
     batches = _execution_batch_buffer(batch_schema)
+    # Capture only the membership, not the typed caller plan. Otherwise each
+    # call site compiles a separate batch builder for every possible callee.
+    ids = binding.callee_object_ids
+    single = _single_call_target(binding)
     for application_id in binding.callee_application_ids
         _with_call_batch_application(compiled, application_id, batch_schema) do application
             application_schema = _call_batch_schema_for_application(batch_schema,application)
-            current_ids = _call_target_ids_for_application(binding, application)
+            current_ids = _call_target_ids_for_application(ids, single, application)
             refreshed = Base.@inline refresh_cohort_membership!(cohorts, application.id,
                 current_ids, nothing, nothing, owner, admission) do object_id, previous_target
                 _compiled_model_execution_target_from_previous(previous_target,
