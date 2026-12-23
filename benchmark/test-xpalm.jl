@@ -10,7 +10,7 @@ using XPalm
 # Some XPalm development checkouts carry more than one historical reference.
 # Prefer the latest reviewed scientific change present in this checkout.
 function _xpalm_reference_baseline(xpalm_root)
-    for candidate in ("v0.7.0-catchup-dev", "v0.7.0-lifecycle-dev")
+    for candidate in ("v0.8.0", "v0.7.0-catchup-dev", "v0.7.0-lifecycle-dev")
         isdir(joinpath(xpalm_root, "test", "references", "regression", candidate)) &&
             return candidate
     end
@@ -29,7 +29,8 @@ function _xpalm_reference_identity(baseline)
                 "summary.csv" => "ea1d0e929b13f379e9924f35d058bd7f895695268004b6603ec1101255df50e0",
             ),
         )
-    elseif baseline == "v0.7.0-lifecycle-dev"
+    elseif baseline in ("v0.8.0", "v0.7.0-lifecycle-dev")
+        # XPalm 0.8.0 published these three lifecycle fixtures byte for byte.
         return (
             source_commit="af45322f7ca15ac8fa5b960ece8df25741124653",
             scientific_change="reproductive-lifecycle-and-rooted-recharge",
@@ -249,6 +250,9 @@ function xpalm_reference_full_cycle_expected_state(;
     inputs = metadata["inputs"]
     source["baseline_id"] == baseline ||
         error("XPalm benchmark reference baseline does not match $(baseline).")
+    expected_release_state = endswith(baseline, "-dev") ? "unreleased" : "released"
+    get(source, "release_state", nothing) == expected_release_state ||
+        error("XPalm benchmark release state does not match $(baseline).")
     source["xpalm_commit"] == identity.source_commit ||
         error("XPalm benchmark reference source commit has changed; review its provenance.")
     isequal(get(source, "scientific_change_id", nothing), identity.scientific_change) &&

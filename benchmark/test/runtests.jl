@@ -1135,11 +1135,12 @@ if benchmark_test_enabled("XPalm reference oracle smoke")
 
         # A newer checkout can retain earlier scientific references.
         mktempdir() do root
-            for baseline in ("v0.7.0", "v0.7.0-lifecycle-dev", "v0.7.0-catchup-dev")
+            for baseline in ("v0.7.0", "v0.7.0-lifecycle-dev", "v0.7.0-catchup-dev", "v0.8.0")
                 mkpath(joinpath(root, "test", "references", "regression", baseline))
                 @test _xpalm_reference_baseline(root) == baseline
             end
         end
+        @test _xpalm_reference_identity("v0.8.0") == _xpalm_reference_identity("v0.7.0-lifecycle-dev")
 
         mktempdir() do fixture_root
             mkpath(joinpath(fixture_root, "0-data"))
@@ -1174,6 +1175,7 @@ if benchmark_test_enabled("XPalm reference oracle smoke")
             metadata = TOML.parsefile(metadata_path)
             for (section, key, wrong_value) in (
                 ("source", "baseline_id", "v0.6.1"),
+                ("source", "release_state", metadata["source"]["release_state"] == "released" ? "unreleased" : "released"),
                 ("source", "xpalm_commit", "unknown"),
                 ("source", "parameter_source", "historical_parameters()"),
                 ("source", "scientific_change_id", "unreviewed-change"),
