@@ -26,6 +26,35 @@ downstream application multiplies each leaf's assimilation by its area. It
 processes all five leaves in one CPU batch, including the shade leaf. Both
 runs give the same five uptake rates.
 
+## What does a batch contain?
+
+A `ModelBatch` is a vector of rows prepared by PlantSimEngine for one call
+to `run_batch!`. Each row represents one object at the current step. The
+four cacao leaves can share a GPU batch because this example explicitly
+opts into sharing between plants. Here are the fields used by the equation
+and the value it writes, shown in object ID order.
+
+| `row.object_id.value` | `row.status.aPPFD` | `row.model.capacity` | `row.status.assimilation` after the call |
+| --- | ---: | ---: | ---: |
+| `:a1` | 64 | 16 | 4 |
+| `:a2` | 384 | 16 | 16 |
+| `:b1` | 64 | 8 | 4 |
+| `:b2` | 384 | 8 | 8 |
+
+Leaves `:a2` and `:b2` receive the same light. Their rates differ because
+the equation is `min(light / 16, capacity)` and the second plant has a
+lower capacity. Reading `first(batch).model.capacity` for all four leaves
+would silently give the wrong answer. The shade leaf uses another equation,
+so it is absent from this batch.
+
+You can use `length(batch)`, `batch[i]` and `for row in batch` inside the
+method. The row also gives you the sampled `environment`, `constants` and
+the `context` used for model calls. The status is a live view. Copy any
+numbers you need for debugging and let the view go when the method returns.
+
+[Run your model on a GPU](gpu_models.md) prints the rows of a real batch
+on the CPU and runs the same equation on a GPU.
+
 ## Choose an executor
 
 Pass the executor when you call `run!`. For example, use
@@ -99,10 +128,7 @@ end
 
 By default, a batch contains independent targets of one application with a common
 compiled target type. One application may produce several batches. Instances
-keep distinct application names even if they use the same model. Each row gives
-you the resolved `model`, `object_id`, `status`, `environment`, `constants` and
-`context`. Read the parameters from each row to respect object overrides.
-Keep these views only for the duration of the call.
+keep distinct application names even if they use the same model.
 
 PlantSimEngine prepares all inputs and samples the environment before the
 collective method runs. It publishes the outputs once the method returns.
@@ -139,15 +165,18 @@ Applications with hard calls keep their own batches.
 
 ## Add a device method
 
+For a complete example, start with [Run your model on a GPU](gpu_models.md).
 For an independent numerical model, delegate the batch to
 `run_kernel_batch!` in the package's optional KernelAbstractions extension.
+The type aliases below can be reused for all models in the module.
 
 ```julia
 import KernelAbstractions as KA
+const Batch{M} = PSE.ModelBatch{<:M}
+const KernelGPU = PSE.GPU{<:KA.Backend}
 
-function PSE.run_batch!(batch::PSE.ModelBatch{<:MyModel}, gpu::PSE.GPU{<:KA.Backend})
-    return PSE.run_kernel_batch!(batch, gpu.backend)
-end
+PSE.run_batch!(batch::Batch{MyModel}, gpu::KernelGPU) =
+    PSE.run_kernel_batch!(batch, gpu.backend)
 ```
 
 This opt-in assumes that the concrete models contain only device-compatible
@@ -165,7 +194,7 @@ sending each model to the device.
 parameters(m::CappedResponse) = CappedResponse(m.capacity, nothing)
 parameters(m) = nothing
 
-function PSE.run_batch!(batch::PSE.ModelBatch{<:CappedResponse}, gpu::PSE.GPU)
+function PSE.run_batch!(batch::Batch{CappedResponse}, gpu::KernelGPU)
     result = PSE.run_kernel_batch!(batch, gpu.backend; model=parameters)
     result isa PSE.BatchUnavailable && return result
     push!(first(batch).model.log, (:gpu, length(batch)))
@@ -177,8 +206,8 @@ The example checks the backend before invoking this method. A matching
 method can also decline a batch when an input has an unsupported type.
 
 ```julia
-PSE.batch_available(batch::PSE.ModelBatch{<:CappedResponse}, gpu::PSE.GPU) =
-    applicable(PSE.gpu_device_key, gpu.backend) && all(row -> row.status.aPPFD isa Float32, batch)
+PSE.batch_available(batch::Batch{CappedResponse}, ::KernelGPU) =
+    all(row -> row.status.aPPFD isa Float32, batch)
 ```
 
 This predicate must be read-only. You can also inspect the resolved child model

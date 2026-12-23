@@ -90,6 +90,7 @@ makedocs(;
             "Read weather and set time steps" => "journeys/modelers/environment_and_cadence.md",
             "Call another model" => "journeys/modelers/hard_dependencies.md",
             "Run models in batches" => "guides/modelers/batch_execution.md",
+            "Run your model on a GPU" => "guides/modelers/gpu_models.md",
             "Models that remember values" => "guides/modelers/stateful_models.md",
         ],
         "Environment and time" => [
