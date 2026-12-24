@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reduce the cost of nested `run_call!` trials with environment overrides.
+  Growing simulations reuse the prepared descendant types when they still
+  match, and recheck bindings and output ownership before every reuse.
 - Opt in to [batch execution](docs/src/guides/modelers/batch_execution.md)
   with `run!(scene; executor=PlantSimEngine.CPU())`, `PlantSimEngine.GPU()` or
   `PlantSimEngine.Auto()`. Models can supply collective methods for scheduled

@@ -1,13 +1,15 @@
-struct OutputRetentionPlan
-    retain_all::Bool
-    temporal_dependencies::Set{Tuple{Symbol,Symbol}}
-    requested_outputs::Set{Tuple{Symbol,Symbol}}
-    dependency_horizons::Dict{Tuple{Symbol,Symbol},Float64}
-    retained_outputs_by_application::Dict{Symbol,Vector{Symbol}}
+# The plan is shared by all calls in a simulation. Keep its fields read-only
+# and check owner identity without comparing each retention table on every trial.
+mutable struct OutputRetentionPlan
+    const retain_all::Bool
+    const temporal_dependencies::Set{Tuple{Symbol,Symbol}}
+    const requested_outputs::Set{Tuple{Symbol,Symbol}}
+    const dependency_horizons::Dict{Tuple{Symbol,Symbol},Float64}
+    const retained_outputs_by_application::Dict{Symbol,Vector{Symbol}}
     # Shared across call contexts and retained-plan refreshes. Empty accepted
     # calls matter too: newborns created afterwards first belong to the next
     # publication interval. Only explicitly requested manual apps are tracked.
-    accepted_call_times::Dict{Symbol,Float64}
+    const accepted_call_times::Dict{Symbol,Float64}
 end
 
 @inline _record_model_call_publication!(plan, application_id, time) = nothing
@@ -6851,14 +6853,15 @@ end
     bound_inputs, output_targets, call_bindings, temporal_streams, output_retention, constants,
     environment,
 )
-    return context.compiled === compiled &&
+    # An environment override can only reuse a shell of the same specialization.
+    return typeof(context.environment) === typeof(environment) &&
+           context.compiled === compiled &&
            context.environment_bindings === environment_bindings &&
            context.application === application && context.object_id == object_id &&
            context.bound_inputs === bound_inputs && context.output_targets === output_targets &&
            context.temporal_streams === temporal_streams &&
            context.output_retention === output_retention && context.constants === constants &&
            _call_context_bindings_match(context.calls, call_bindings) &&
-           typeof(context.environment) === typeof(environment) &&
            _call_context_preparation_is_current(context.calls, compiled, environment_bindings,
                temporal_streams, output_retention, constants)
 end
@@ -6886,11 +6889,18 @@ end
 _trial_targets_type(::Type{<:CallTargets{CS,EB,B,TS,OR,C,BT,S}}, ::Type{E}) where {CS,EB,B,TS,OR,C,BT,S,E} =
     CallTargets{CS,EB,B,TS,OR,C,BT,S,E}
 
-@generated function _fixed_trial_context_type(context::RunContext{CS,A,CT,BI,OT,TS,OR,C,D,I,EB},
+# Dynamic views already store any trial environment. Their default tuple
+# predicts the common case until a lifecycle change reshapes the descendants.
+@generated function _trial_context_type(context::RunContext{CS,A,CT,BI,OT,TS,OR,C,D,I,EB},
     environment::E,
 ) where {CS,A,CT,BI,OT,TS,OR,C,D,I,EB,E}
-    calls = map(child -> _trial_targets_type(child, E), fieldtypes(CT))
-    Context = RunContext{CS,A,Tuple{calls...},BI,OT,TS,OR,C,E,I,EB}
+    TrialCalls = if TS <: FixedRuntimeStorage
+        calls = map(child -> _trial_targets_type(child, E), fieldtypes(CT))
+        Tuple{calls...}
+    else
+        CT
+    end
+    Context = RunContext{CS,A,TrialCalls,BI,OT,TS,OR,C,E,I,EB}
     return :($Context)
 end
 
@@ -6906,18 +6916,24 @@ end
             output_retention, constants, environment)
             return _synchronize_current_call_context!(context, time, publication_allowed, environment)
         end
-        Context = if temporal_streams isa FixedRuntimeStorage
-            _fixed_trial_context_type(context, environment)
-        else
-            _cached_call_context_type(compiled, environment_bindings, application,
+        transient = cache.transient
+        if context isa RunContext && transient isa _trial_context_type(context, environment)
+            if _call_context_is_current(transient, compiled, environment_bindings, application,
+                object_id, bound_inputs, output_targets, call_bindings, temporal_streams,
+                output_retention, constants, environment)
+                return _synchronize_current_call_context!(transient, time, publication_allowed, environment)
+            end
+        elseif !(temporal_streams isa FixedRuntimeStorage)
+            # Growth may have changed the tuple. Owners without a default
+            # context also need the general lookup.
+            Context = _cached_call_context_type(compiled, environment_bindings, application,
                 object_id, bound_inputs, output_targets, call_bindings, temporal_streams, output_retention,
                 constants, environment)
-        end
-        transient = cache.transient
-        if transient isa Context && _call_context_is_current(transient, compiled, environment_bindings,
-            application, object_id, bound_inputs, output_targets, call_bindings, temporal_streams,
-            output_retention, constants, environment)
-            return _synchronize_current_call_context!(transient, time, publication_allowed, environment)
+            if transient isa Context && _call_context_is_current(transient, compiled, environment_bindings,
+                application, object_id, bound_inputs, output_targets, call_bindings, temporal_streams,
+                output_retention, constants, environment)
+                return _synchronize_current_call_context!(transient, time, publication_allowed, environment)
+            end
         end
     end
     # Reentrant calls need their own descendant views as well as their shell.
@@ -6927,7 +6943,7 @@ end
         time, constants, publication_allowed, environment; fresh=true,
     )
     if temporal_streams isa FixedRuntimeStorage
-        fresh = fresh::_fixed_trial_context_type(cache.default, environment)
+        fresh = fresh::_trial_context_type(cache.default, environment)
     end
     reuse && (cache.transient = fresh)
     return fresh
