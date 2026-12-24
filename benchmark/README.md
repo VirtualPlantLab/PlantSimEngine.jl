@@ -18,6 +18,15 @@ There is no scheduled or tag-triggered full run. The regular CI, integration tes
 and PR benchmarks keep their existing triggers. `Pkg.test()` for PlantSimEngine
 does not run the downstream benchmarks.
 
+The integration jobs test the proposed PlantSimEngine change with XPalm's
+`main` branch. XPalm's own regression suite checks the 4,160-day trajectory
+and harvests. The full performance workflow also defaults to XPalm `main`.
+It reads the active reference and output variables from XPalm's
+`test/reference_regression_helpers.jl`, then compares the final step, phytomer
+count, LAI and FTSW with that reference outside the timed runs. A missing
+or inconsistent reference stops the benchmark. Each report records the XPalm
+commit, reference name and input hash.
+
 For a local downstream run, follow the environment setup in
 `.github/workflows/FullPerformance.yml`, then set
 `PSE_BENCHMARK_INCLUDE_DOWNSTREAM=true` when loading `benchmarks.jl`.

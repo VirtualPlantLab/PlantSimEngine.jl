@@ -1116,69 +1116,40 @@ if benchmark_test_enabled("XPalm reference oracle smoke")
     @testset "XPalm reference oracle smoke" begin
         isdefined(@__MODULE__, :xpalm_reference_param_create) ||
             include(joinpath(@__DIR__, "..", "test-xpalm.jl"))
-        xpalm_root = dirname(dirname(pathof(XPalm)))
-        reference_relpath = joinpath(
-            "test", "references", "regression", XPALM_REFERENCE_BASELINE,
+        reference_dir = pkgdir(
+            XPalm, "test", "references", "regression", XPalmReference.REFERENCE_REGRESSION_BASELINE,
         )
         expected = xpalm_reference_full_cycle_expected_state()
-        summary = only(CSV.File(joinpath(xpalm_root, reference_relpath, "summary.csv")))
+        summary = only(CSV.File(joinpath(reference_dir, "summary.csv")))
         @test expected.current_step == summary.nsteps == 4160
         @test expected.phytomer_count == summary.final_phytomer_count
         @test expected.lai == summary.final_lai
         @test expected.ftsw == summary.final_ftsw
-        historical_summary = only(CSV.File(joinpath(
-            xpalm_root, "test", "references", "regression", "v0.6.1", "summary.csv",
-        )))
         @test !xpalm_reference_state_matches(
-            merge(expected, (lai=historical_summary.final_lai,)), expected,
+            merge(expected, (lai=expected.lai + 1,)), expected,
         )
-
-        # A newer checkout can retain earlier scientific references.
-        mktempdir() do root
-            for baseline in ("v0.7.0", "v0.7.0-lifecycle-dev", "v0.7.0-catchup-dev")
-                mkpath(joinpath(root, "test", "references", "regression", baseline))
-                @test _xpalm_reference_baseline(root) == baseline
-            end
-        end
+        @test !xpalm_reference_state_matches(
+            merge(expected, (phytomer_count=expected.phytomer_count + 1,)), expected,
+        )
 
         mktempdir() do fixture_root
             mkpath(joinpath(fixture_root, "0-data"))
-            cp(joinpath(xpalm_root, "0-data", "meteo.csv"),
-                joinpath(fixture_root, "0-data", "meteo.csv"))
-            for baseline in unique(("v0.7.0", XPALM_REFERENCE_BASELINE))
-                relative = joinpath("test", "references", "regression", baseline)
-                isdir(joinpath(xpalm_root, relative)) || continue
-                mkpath(joinpath(fixture_root, relative))
-                for file in ("metadata.toml", "summary.csv", "trajectory_checkpoints.csv", "harvest_events.csv")
-                    cp(joinpath(xpalm_root, relative, file), joinpath(fixture_root, relative, file))
-                end
-            end
-            @test _xpalm_reference_baseline(fixture_root) == XPALM_REFERENCE_BASELINE
+            cp(
+                pkgdir(XPalm, "0-data", "meteo.csv"),
+                joinpath(fixture_root, "0-data", "meteo.csv"),
+            )
+            active = joinpath(fixture_root, XPALM_REFERENCE_RELPATH)
+            mkpath(dirname(active))
+            cp(reference_dir, active)
             @test xpalm_reference_full_cycle_expected_state(; xpalm_root=fixture_root) == expected
-            historical = xpalm_reference_full_cycle_expected_state(;
-                xpalm_root=fixture_root, baseline="v0.7.0")
-            @test historical.current_step == expected.current_step == 4160
-            @test_throws ErrorException xpalm_reference_full_cycle_expected_state(;
-                xpalm_root=fixture_root, baseline="unreviewed")
-            candidate_dir = joinpath(fixture_root, reference_relpath)
-            if XPALM_REFERENCE_BASELINE != "v0.7.0"
-                @test !xpalm_reference_state_matches(historical, expected)
-                # Simulate an older checkout containing only the published data.
-                inactive = joinpath(fixture_root, "inactive-reference")
-                mv(candidate_dir, inactive)
-                @test _xpalm_reference_baseline(fixture_root) == "v0.7.0"
-                @test xpalm_reference_full_cycle_expected_state(; xpalm_root=fixture_root) == historical
-                mv(inactive, candidate_dir)
-            end
-            metadata_path = joinpath(fixture_root, reference_relpath, "metadata.toml")
+
+            metadata_path = joinpath(active, "metadata.toml")
             metadata = TOML.parsefile(metadata_path)
             for (section, key, wrong_value) in (
-                ("source", "baseline_id", "v0.6.1"),
-                ("source", "xpalm_commit", "unknown"),
+                ("source", "baseline_id", "unrelated"),
                 ("source", "parameter_source", "historical_parameters()"),
-                ("source", "scientific_change_id", "unreviewed-change"),
-                ("source", "predecessor_baseline", "unreviewed-predecessor"),
                 ("stochastic_configuration", "sex_determination_seed", 2),
+                ("stochastic_configuration", "abortion_seed", 2),
                 ("inputs", "nsteps", 1000),
                 ("inputs", "meteo_sha256", repeat("0", 64)),
             )
@@ -1195,7 +1166,7 @@ if benchmark_test_enabled("XPalm reference oracle smoke")
                 TOML.print(io, metadata)
             end
             for file in ("trajectory_checkpoints.csv", "harvest_events.csv", "summary.csv")
-                path = joinpath(fixture_root, reference_relpath, file)
+                path = joinpath(active, file)
                 original = read(path)
                 write(path, [original; UInt8(0x0a)])
                 @test_throws ErrorException xpalm_reference_full_cycle_expected_state(;
@@ -1203,10 +1174,8 @@ if benchmark_test_enabled("XPalm reference oracle smoke")
                 )
                 write(path, original)
             end
-            summary_path = joinpath(fixture_root, reference_relpath, "summary.csv")
-            changed_summary = CSV.read(summary_path, DataFrame)
-            changed_summary.nsteps[1] -= 1
-            CSV.write(summary_path, changed_summary)
+            # A different directory must never substitute for the active reference.
+            mv(active, joinpath(dirname(active), "unrelated"))
             @test_throws ErrorException xpalm_reference_full_cycle_expected_state(;
                 xpalm_root=fixture_root,
             )
@@ -1484,7 +1453,8 @@ end
 if !isnothing(BENCHMARK_TEST_PATTERN) &&
    benchmark_test_enabled("XPalm full no-output performance")
     @testset "XPalm full no-output performance" begin
-        include(joinpath(@__DIR__, "..", "performance_regression.jl"))
+        isdefined(@__MODULE__, :_measure_performance_stage!) ||
+            include(joinpath(@__DIR__, "..", "performance_regression.jl"))
         _warmup_xpalm_performance!(PERFORMANCE_FULL_STEPS)
         metadata = _performance_metadata(;
             warmup_policy="unmeasured full-profile standard warmup",
@@ -1529,7 +1499,7 @@ if !isnothing(BENCHMARK_TEST_PATTERN) &&
         )
         _checkpoint_performance_records(output_path, records)
         @test final_state.current_step == PERFORMANCE_FULL_STEPS
-        @test final_state.phytomer_count == 344
+        @test xpalm_reference_state_matches(final_state)
         @test isfile(output_path)
     end
 end
@@ -1590,7 +1560,6 @@ if !isnothing(BENCHMARK_TEST_PATTERN) &&
                row.metric == "wall_time"
         )
         @test final_state.current_step == PERFORMANCE_FULL_STEPS
-        @test final_state.phytomer_count == 344
         @test xpalm_reference_state_matches(final_state)
         @test wall_time <= 20.0
         @test isfile(output_path)
