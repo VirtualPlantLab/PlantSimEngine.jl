@@ -42,6 +42,10 @@ function PSE.run!(m::Response, status, env, constants, context)
 end
 
 function PSE.run_batch!(batch::PSE.ModelBatch{Response}, ::PSE.CPU)
+    if first(batch).context.temporal_streams isa PSE.FixedRuntimeStorage &&
+       first(batch).context.environment isa PSE.NoEnvironmentOverride
+        @test batch.rows isa PSE._SharedBatchRows
+    end
     push!(first(batch).model.sizes, length(batch))
     for row in batch
         PSE.run!(row.model, row.status, row.environment, row.constants, row.context)
@@ -53,7 +57,7 @@ end
 PSE.batch_available(batch::PSE.ModelBatch{Response}, ::PSE.CPU) =
     all(r -> call_model(r.context, :factor).k == 2.0, batch)
 
-function fixture()
+function fixture(fixed)
     sizes = Int[]
     capture = Ref{Any}()
     template = CompositeModelTemplate((
@@ -70,12 +74,19 @@ function fixture()
                first_leaf=One(id=:a1, within=SceneScope(), application=:a__response)))
     scene = CompositeModel(Object(:scene; scale=:Scene), plant(:a, (:a1, :a2), 2.0),
         plant(:b, (:b1,), 4.0); applications=(controller,), environment=(T=10., duration=Hour(1)))
+    if fixed
+        sim = PSE.Compilation.prepare(scene; outputs=:all, executor=PSE.CPU())
+        step!(sim)
+        @test !isassigned(capture) && isempty(sizes)
+        ctx = only(spec.model for spec in sim.model.applications if spec.name === :controller).capture[]
+        return sim, ctx, call_model(ctx, :first_leaf).sizes
+    end
     sim = run!(scene; outputs=:all, executor=PSE.CPU())
     return sim, capture[], sizes
 end
 
-@testset "Scene calls keep template scope and publish only accepted evaluations" begin
-    sim, ctx, sizes = fixture()
+@testset "Scene calls keep template scope and publish only accepted evaluations (fixed=$fixed)" for fixed in (false, true)
+    sim, ctx, sizes = fixture(fixed)
     history(app, id, var) = outputs(sim)[(app, ObjectId(id), var)]
     @test isempty(sizes)
     @test isnothing(PSE.local_trial(ctx, :leaves))      # Many
@@ -99,5 +110,10 @@ end
     @test history(:b__coefficient, :b1, :factor) == [(1.0, 4.0)]
     @test final_state(sim, :a2).calls == 3
     @test_throws ArgumentError accept_call!(accepted)
+    run_call!(ctx, :leaves; environment=(T=7., duration=Hour(1)))
+    @test final_state(sim, :a2).rate == 14.0
+    run_call!(ctx, :leaves)
+    @test final_state(sim, :a2).rate == 20.0
+    @test length(history(:a__response, :a2, :rate)) == 1
 end
 end

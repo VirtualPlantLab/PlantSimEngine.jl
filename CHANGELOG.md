@@ -7,6 +7,9 @@
   `PlantSimEngine.Auto()`. Models can supply collective methods for scheduled
   applications and manual `Many` calls. The default remains scalar.
   The [mixed scene](examples/batch_processing) includes an optional Metal example.
+- `Compilation.prepare` accepts the same `executor` choices for fixed and
+  growing simulations. Fixed `Many` calls can share a weather sample and
+  read live rows directly while keeping publication under the caller's control.
 
 ## v0.16.0
 

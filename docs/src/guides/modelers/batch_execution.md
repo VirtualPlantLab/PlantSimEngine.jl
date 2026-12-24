@@ -61,6 +61,22 @@ Pass the executor when you call `run!`. For example, use
 `run!(scene; executor=PlantSimEngine.CPU(), outputs=:all)`. The choice belongs
 to this simulation and applies to subsequent `step!` and `continue!` calls.
 
+You can make the same choice when preparing a fresh scene for repeated steps.
+With a fixed topology, light, leaf area and weather can still vary at each step.
+
+```julia
+sim = PlantSimEngine.Compilation.prepare(scene; executor=PlantSimEngine.CPU(), outputs=:all)
+step!(sim)
+continue!(sim; steps=2)
+```
+
+Preparation copies the scene and its constants. The original objects retain
+their initial values. Read results from `sim`. Use `growth=true` when objects
+can appear or disappear. An executor selects eligible scheduled applications
+and manual `Many` calls. Each model in a row can still call individual children.
+For a standalone executable, verify that the backend and batch methods also
+support JuliaC.
+
 | Executor | Order of preference within each batch |
 | --- | --- |
 | Omitted | Scalar `run!` |

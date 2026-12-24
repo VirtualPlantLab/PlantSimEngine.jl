@@ -295,6 +295,10 @@ Base.IndexStyle(::Type{<:_SharedBatchRows}) = IndexLinear()
 @inline _shared_row(target, environment, constants) =
     (; target.object_id, target.model, status=target.status_view.status,
         environment, constants, target.context)
+function _shared_batch_rows(targets::T, environment::E, constants::C) where {T,E,C}
+    R = typeof(_shared_row(first(targets), environment, constants))
+    return _SharedBatchRows{R,T,E,C}(targets, environment, constants)
+end
 Base.@propagate_inbounds function Base.getindex(rows::_SharedBatchRows, i::Int)
     return _shared_row(rows.targets[i], rows.environment, rows.constants)
 end
@@ -330,9 +334,7 @@ function _execute_scheduled_batch!(executor, batch, compiled, env_bindings, time
             _prepare_scheduled_target!(compiled, env_bindings, batch.application, target,
                 time, constants, temporal_streams, output_retention, shared_environment, performance)
         end
-        R = typeof(_shared_row(first(targets), shared_environment, constants))
-        _SharedBatchRows{R,typeof(targets),typeof(shared_environment),typeof(constants)}(
-            targets, shared_environment, constants)
+        _shared_batch_rows(targets, shared_environment, constants)
     else
         _prepare_scheduled_rows(batch, compiled, env_bindings, time,
             constants, temporal_streams, output_retention, shared_environment, performance)
@@ -343,16 +345,38 @@ function _execute_scheduled_batch!(executor, batch, compiled, env_bindings, time
     return _publish_scheduled_batch!(batch, time, performance)
 end
 
+function _prepare_call_rows(targets, batch, publish, sampled, environment, frame)
+    rows = batch.targets
+    head = first(rows)
+    # A homogeneous fixed cohort can expose the leased contexts directly.
+    # A spatial sampler or a transient context needs its own value per row.
+    if targets.temporal_streams isa FixedRuntimeStorage && isconcretetype(eltype(rows)) &&
+       head.context isa RunContext && typeof(head.context.environment) === typeof(environment) &&
+       (!(sampled isa UnspecifiedModelEnvironment) ||
+        (environment isa NoEnvironmentOverride &&
+         (isnothing(head.environment_binding) || head.environment_binding.backend isa GlobalConstant)))
+        head.call_context_cache.in_use = true
+        value, _ = _prepare_call_batch_row!(
+            targets, batch.application, head, publish, sampled, environment, frame)
+        for target in Iterators.drop(rows, 1)
+            target.call_context_cache.in_use = true
+            _prepare_call_batch_row!(targets, batch.application, target, publish, value, environment, frame)
+        end
+        return _shared_batch_rows(rows, value, targets.constants)
+    end
+    return map(rows) do target
+        target.call_context_cache.in_use = true
+        value, context = _prepare_call_batch_row!(
+            targets, batch.application, target, publish, sampled, environment, frame)
+        _batch_row(target, target.status_view.status, value, targets.constants, context, sampled)
+    end
+end
+
 # The caller owns the publication decision. Hold every context lease until the
 # kernel and any staging into an evaluate_call! frame have finished.
 function _execute_call_batch!(executor, targets, batch, publish, sampled_environment, environment, frame)
     try
-        rows = map(batch.targets) do target
-            target.call_context_cache.in_use = true
-            value, context = _prepare_call_batch_row!(
-                targets, batch.application, target, publish, sampled_environment, environment, frame)
-            _batch_row(target, target.status_view.status, value, targets.constants, context, sampled_environment)
-        end
+        rows = _prepare_call_rows(targets, batch, publish, sampled_environment, environment, frame)
         _run_prepared_batch!(rows, executor)
         if publish && targets.publication_allowed
             for (target, row) in zip(batch.targets, rows)

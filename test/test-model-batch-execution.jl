@@ -100,6 +100,25 @@ end
     end
 end
 
+@testset "Prepared batches use private state and refresh forcing each step" begin
+    reference = run!(mixed_scene(Trace()); steps=2, outputs=:all)
+    log = Trace()
+    scene = mixed_scene(log)
+    fixed = PSE.Compilation.prepare(scene; outputs=:all, executor=PSE.CPU())
+    scalar = PSE.Compilation.prepare(scene; outputs=:all)
+    step!(fixed)
+    @test current_step(scalar) == 0
+    @test final_state(fixed, :a).total == 5.0
+    step!(fixed)
+    continue!(scalar; steps=2)
+    for sim in (fixed, scalar)
+        @test isequal(collect_outputs(sim; sink=nothing), collect_outputs(reference; sink=nothing))
+    end
+    @test isempty(log)
+    @test isnothing(PSE.Advanced.compiled_bindings(scene))
+    @test_throws ArgumentError PSE.Compilation.prepare(scene; executor=PSE.GPU(:unknown_driver))
+end
+
 # The GPU kernel can pool across applications, but its CPU counterpart
 # deliberately only supports one application at a time.
 PSE.batch_key(m::Growth, ::PSE.GPU) = m.rate > 5 ? :fast : :standard
@@ -209,10 +228,15 @@ end
                 ModelSpec(Signal(cpu); name=:producer, on=One(id=:a)),
                 ModelSpec(Signal(cpu); name=:consumer, on=One(id=:b)),
             ), environment=(duration=Hour(1),))
+        prepared = PSE.Compilation.prepare(scene; executor)
         sim = run!(scene; executor)
         @test backend.sizes == [2]
         @test isempty(cpu)
         @test final_state(sim, :b).output == 2.
+        empty!(backend.sizes)
+        step!(prepared)
+        @test backend.sizes == [2]
+        @test final_state(prepared, :b).output == 2.
     end
 end
 
@@ -258,6 +282,24 @@ function growing_scene(trace; rate=2.0f0)
     return CompositeModel(Object(:first; scale=:Leaf);
         applications=(ModelSpec(Growth(rate, trace); name=:growth, on=Many(scale=:Leaf)),),
         environment=(duration=Hour(1), T=1.0f0))
+end
+
+@testset "Prepared executors track accepted batches per simulation" begin
+    executor = PSE.GPU(TestBackend(Int[]); strict=true)
+    for growth in (false, true)
+        scene = growing_scene(Trace())
+        sim = PSE.Compilation.prepare(scene; executor, growth)
+        step!(sim)
+        @test final_state(sim, :first).growth == 2.0f0
+        @test only(sim.model.applications).model.trace == [(:gpu, [:first])]
+        if growth
+            register_object!(sim.model, Object(:second; scale=:Leaf))
+            step!(sim)
+            @test final_state(sim, :first).growth == 4.0f0
+            @test final_state(sim, :second).growth == 2.0f0
+            @test last(only(sim.model.applications).model.trace) == (:gpu, [:first, :second])
+        end
+    end
 end
 
 @testset "Auto uses the current batch size after lifecycle changes" begin
@@ -377,6 +419,24 @@ end
     continue!(sim)
     @test final_state(sim, 2).growth == 60.0
     @test final_state(sim, 9).growth == 68.0
+end
+
+@testset "A fixed Many call keeps distinct spatial samples" begin
+    scene = CompositeModel(
+        Object(:plant; scale=:Plant, geometry=(temperature=0.0,)),
+        Object(2; scale=:Leaf, parent=:plant, geometry=(temperature=11.0,)),
+        Object(9; scale=:Leaf, parent=:plant, geometry=(temperature=17.0,));
+        applications=(
+            ModelSpec(ManualOnce(); name=:controller, on=One(scale=:Plant),
+                calls=(leaves=Many(scale=:Leaf, within=Subtree(), application=:growth),)),
+            ModelSpec(Growth(2., Trace()); name=:growth, on=Many(scale=:Leaf),
+                environment=Environment(provider=:local_weather)),
+        ), environment=LocalWeather(WeatherRow(0.0)))
+    sim = PSE.Compilation.prepare(scene; executor=PSE.CPU())
+    step!(sim)
+    @test final_state(sim, 2).growth == 22.0
+    @test final_state(sim, 9).growth == 34.0
+    @test only(s.model for s in sim.model.applications if s.name === :growth).trace == [(:cpu, [2, 9])]
 end
 
 @testset "A failed batch is never replayed on another backend" begin

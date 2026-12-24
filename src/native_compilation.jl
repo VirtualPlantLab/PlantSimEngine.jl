@@ -11,7 +11,7 @@ import ..PlantSimEngine as PSE
 export prepare, compile
 
 """
-    prepare(model::CompositeModel; constants=Constants(), growth=false, outputs=:none, object_id_types=())
+    prepare(model::CompositeModel; constants=Constants(), growth=false, outputs=:none, object_id_types=(), executor=nothing)
 
 Prepare private execution state for a standalone application from a fresh
 `CompositeModel` at build time.
@@ -19,6 +19,12 @@ Prepare private execution state for a standalone application from a fresh
 By default, the objects, applications and bindings stay fixed. Their values
 can change on every step. The scene may include several objects, manual calls,
 temporal inputs and changing weather. Use `outputs` as for `run!`.
+
+For interactive simulations, `executor` selects the same optional batch
+methods as [`PlantSimEngine.run!`](@ref). By default execution stays scalar.
+The executor is resolved once during preparation. The simulation owns its
+batch workspaces. A standalone build also requires that its chosen methods
+and backend support JuliaC.
 
 Both modes return a private `Simulation` at step zero. The model and constants
 are copied together. Advance it with `continue!` or `step!`. Read a snapshot
@@ -37,16 +43,17 @@ Objects are still created by the model during the simulation. String IDs follow
 the usual `ObjectId` conversion to symbols.
 """
 function prepare(model::PSE.CompositeModel; constants=PSE.Constants(), growth::Bool=false,
-    outputs=:none, object_id_types=())
+    outputs=:none, object_id_types=(), executor::Union{Nothing,PSE.BatchExecutor}=nothing)
+    resolved = PSE._resolve_batch_executor(executor)
     if growth
-        return PSE._prepare_growing_simulation(model; constants, outputs, object_id_types)
+        return PSE._prepare_growing_simulation(model; constants, outputs, object_id_types, executor=resolved)
     end
     object_id_types === () || throw(ArgumentError("Preparing future object ID types requires growth=true."))
     isnothing(model.binding_cache) && isnothing(model.environment_binding_cache) ||
         throw(ArgumentError("Prepare a fresh CompositeModel before running its simulation."))
     owned, owned_constants = deepcopy((model, constants))
     return PSE._prepare_simulation!(PSE._with_object_id_domain(owned); steps=0, outputs, constants=owned_constants,
-        topology=PSE.FixedExecution())
+        topology=PSE.FixedExecution(), executor=resolved)
 end
 
 """
