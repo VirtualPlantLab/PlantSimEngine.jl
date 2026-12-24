@@ -509,6 +509,13 @@ function _prepared_status_context_ids(model, application, route, object, topolog
             isnothing(path) || return path
         end
     end
+    # An explicit target object ID leaves at most one registered candidate.
+    # The caller still checks its labels, scope and route. An absent producer
+    # must stay absent for prospective status admission.
+    requested = application.target_matcher.id
+    if requested isa ObjectId
+        return requested isa keytype(registry.objects) && haskey(registry.objects, requested) ? (requested,) : ()
+    end
     scale = application.target_matcher.scale
     scale isa Symbol && return get(model.registry.by_scale, scale, ())
     return _registry_object_ids(model.registry.objects)

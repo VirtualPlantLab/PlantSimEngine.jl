@@ -5,6 +5,8 @@
 - Reduce the cost of nested `run_call!` trials with environment overrides.
   Growing simulations reuse the prepared descendant types when they still
   match, and recheck bindings and output ownership before every reuse.
+- Look up a single explicit target ID directly when checking initial or
+  newly registered status data, avoiding a scan of unrelated objects.
 - Opt in to [batch execution](docs/src/guides/modelers/batch_execution.md)
   with `run!(scene; executor=PlantSimEngine.CPU())`, `PlantSimEngine.GPU()` or
   `PlantSimEngine.Auto()`. Models can supply collective methods for scheduled
