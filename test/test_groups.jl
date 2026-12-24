@@ -123,6 +123,7 @@ const TEST_GROUPS = (
     ),
     "Prepared environment inputs" => (
         "test-prepared-environment-inputs.jl",
+        "test-prepared-daily-weather.jl",
     ),
     "Transient manual-call context reuse" => (
         "test-model-call-context-cache.jl",

@@ -5,10 +5,10 @@ end
 
 function _environment_backend_from_config(model::CompositeModel, config)
     payload = _environment_config_payload(config)
-    isnothing(payload) && return environment_backend(model.environment)
+    isnothing(payload) && return environment_backend(_execution_environment(model))
     payload isa NamedTuple && haskey(payload, :backend) && return environment_backend(payload.backend)
     payload isa AbstractEnvironmentBackend && return payload
-    return environment_backend(model.environment)
+    return environment_backend(_execution_environment(model))
 end
 
 function _object_environment_context(application_id::Symbol, application_process::Symbol,

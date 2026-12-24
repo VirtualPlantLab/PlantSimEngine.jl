@@ -2716,7 +2716,7 @@ function compile_composite_model(model::CompositeModel; performance=nothing)
 end
 
 function _model_timeline(model::CompositeModel)
-    backend = environment_backend(model.environment)
+    backend = environment_backend(_execution_environment(model))
     _validate_environment_duration(backend)
     return _timeline_context(backend)
 end
