@@ -343,6 +343,21 @@ function EA.sample_environment(backend::LocalWeather, handle, time, ::EA.Prepare
     return backend.scratch
 end
 
+@testset "Structural coverage keeps the prepared ID domain after removal" begin
+    # A removed object may be absent from the current application index.
+    I = Union{ObjectId{Int},ObjectId{Symbol}}
+    index = Dict{I,Nothing}()
+    delta = PSE.LifecycleDelta()
+    @test PSE._structural_delta_covers_environment(index, delta)
+    push!(delta.structural_dirty_ids, ObjectId(1), ObjectId(:leaf))
+    push!(delta.environment_dirty_ids, ObjectId(:leaf))
+    @test PSE._structural_delta_covers_environment(index, delta)
+    push!(delta.environment_dirty_ids, ObjectId(2))
+    @test !PSE._structural_delta_covers_environment(index, delta)
+    push!(delta.structural_dirty_ids, ObjectId(2))
+    @test PSE._structural_delta_covers_environment(index, delta)
+end
+
 @testset "Spatial samples survive reuse of the sampler's scratch row" begin
     log = Trace()
     scene = CompositeModel(

@@ -7571,6 +7571,18 @@ end
     return nothing
 end
 
+# Lifecycle sets also hold removed objects. Recover the prepared ID type
+# before the membership test without requiring a live object or target.
+function _structural_delta_covers_environment(index, delta)
+    structural = delta.structural_dirty_ids
+    environment = delta.environment_dirty_ids
+    length(environment) > length(structural) && return false
+    for raw_id in environment
+        _index_object_id(index, raw_id) in structural || return false
+    end
+    return true
+end
+
 function _include_environment_targets!(applications, targets, compiled, dirty_ids)
     for dirty_id in dirty_ids
         object_id = _index_object_id(compiled.applications_by_object, dirty_id)
@@ -7758,7 +7770,7 @@ function _refresh_simulation_runtime!(simulation::Simulation)
         if unobserved_compiled_owner || !retention_delta_covered ||
            !environment_delta_covers_runtime || lifecycle.full_environment
             _refresh_simulation_execution_plan!(simulation, nothing)
-        elseif issubset(lifecycle.environment_dirty_ids, lifecycle.structural_dirty_ids)
+        elseif _structural_delta_covers_environment(compiled.applications_by_object, lifecycle)
             _refresh_simulation_execution_plan!(simulation, compiled.changed_execution_application_ids)
         else
             # A move and an unrelated addition can share a barrier. Include
