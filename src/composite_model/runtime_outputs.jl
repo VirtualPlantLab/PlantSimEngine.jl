@@ -6979,6 +6979,11 @@ end
         _run_owned_call_kernel!(
             target, environment_value, context::DefaultContext, frame,
         )
+    elseif context isa RunContext{<:Any,<:Any,<:Any,<:Any,<:Any,<:FixedRuntimeStorage}
+        # In a closed scene the trial environment fixes the descendant tuple
+        # type. Let the compiler pass the sampled row directly into run! while
+        # retaining the execution boundary for open, potentially stale views.
+        Base.@inline _run_owned_call_kernel!(target, environment_value, context, frame)
     else
         _run_owned_call_kernel!(
             target, environment_value, context, frame,

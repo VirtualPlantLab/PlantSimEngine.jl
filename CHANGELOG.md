@@ -10,6 +10,8 @@
 - `Compilation.prepare` accepts the same `executor` choices for fixed and
   growing simulations. Fixed `Many` calls can share a weather sample and
   read live rows directly while keeping publication under the caller's control.
+- Fixed simulations can inline nested calls that evaluate a trial environment.
+  Their context checks and output publication rules stay unchanged.
 
 ## v0.16.0
 

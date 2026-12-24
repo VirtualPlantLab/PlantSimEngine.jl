@@ -167,6 +167,33 @@ function assert_current(scene, ::Type{S}, middle, leaf, step) where {S}
     @test model_status(scene.model, :cache_leaf_a).seen_step === S(step)
 end
 
+@testset "fixed individual calls keep transient environments and publication local" begin
+    scene = cache_scene(Float64; individual=true)
+    simulation = PSE.Compilation.prepare(scene.model; outputs=:all)
+    owner = only(a for a in simulation.model.applications if a.name === :cache_owner).model
+    step!(simulation)
+    middle = only(call_targets(owner.capture[], :middle))
+    run_call!(middle; environment=CacheTrialA(11.0, 21.0))
+    @test model_status(simulation, :cache_leaf_a).seen == 21
+    @test isempty(retained(simulation, :cache_leaf, :cache_leaf_a))
+
+    run_call!(middle; environment=CacheTrialA(12.0, 22.0), publish=true)
+    @test model_status(simulation, :cache_middle).seen == 12
+    @test model_status(simulation, :cache_leaf_a).seen == 22
+    @test getproperty.(retained(simulation, :cache_leaf, :cache_leaf_a), :value) == [22]
+
+    step!(simulation)
+    middle = only(call_targets(owner.capture[], :middle))
+    run_call!(middle; environment=CacheTrialA(13.0, 23.0))
+    @test model_status(simulation, :cache_leaf_a).seen == 23
+    @test model_status(simulation, :cache_leaf_a).seen_step == 2
+    run_call!(middle)
+    @test model_status(simulation, :cache_leaf_a).seen == 22
+    @test getproperty.(retained(simulation, :cache_leaf, :cache_leaf_a), :value) == [22]
+    run_call!(middle; environment=CacheTrialB((14.0f0, 24.0f0)), publish=true)
+    @test getproperty.(retained(simulation, :cache_leaf, :cache_leaf_a), :value) == [22, 24]
+end
+
 @testset "transient call contexts update values, types, time and publication" begin
     for S in (Float32, Float64), individual in (false, true)
         @testset "storage=$S individual-child=$individual" begin
