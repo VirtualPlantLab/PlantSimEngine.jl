@@ -356,13 +356,13 @@ function _prepare_call_rows(targets, batch, publish, sampled, environment, frame
         (environment isa NoEnvironmentOverride &&
          (isnothing(head.environment_binding) || head.environment_binding.backend isa GlobalConstant)))
         head.call_context_cache.in_use = true
-        value, _ = _prepare_call_batch_row!(
+        shared, _ = _prepare_call_batch_row!(
             targets, batch.application, head, publish, sampled, environment, frame)
         for target in Iterators.drop(rows, 1)
             target.call_context_cache.in_use = true
-            _prepare_call_batch_row!(targets, batch.application, target, publish, value, environment, frame)
+            _prepare_call_batch_row!(targets, batch.application, target, publish, shared, environment, frame)
         end
-        return _shared_batch_rows(rows, value, targets.constants)
+        return _shared_batch_rows(rows, shared, targets.constants)
     end
     return map(rows) do target
         target.call_context_cache.in_use = true
