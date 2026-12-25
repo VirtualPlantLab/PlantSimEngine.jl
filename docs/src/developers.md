@@ -30,11 +30,18 @@ PlantSimEngine currently has three main local environments:
 
 ### Main test suite
 
-Run the standard test suite from the repository root:
+Start a fresh Julia session with the repository root as the active project.
+For a quick check while editing a model, run a single test file by name.
 
 ```julia
-julia --project=test test/runtests.jl
+using Pkg
+Pkg.test(; test_args=["test-model-batch-calls.jl"])
 ```
+
+Run `Pkg.test()` for the whole engine suite on your machine. It includes
+the doctests and package checks. The downstream packages have separate
+workflows. If you have been reproducing a CI job locally, unset
+`PSE_TEST_SHARD_COUNT` and `PSE_TEST_SHARD_INDEX` before running the whole suite.
 
 The current public runtime is sequential. Running with multiple Julia threads
 does not enable a parallel Composite model executor; parallel execution remains roadmap
@@ -103,8 +110,10 @@ a first run has allowed Julia to compile the code.
 Pull requests run a short set of Linux checks. **CI** tests simulation and
 daily weather on Julia 1.10, the minimum supported version. On stable Julia
 it also checks model calls, batches, growth and allocation between plants.
-The same tests are part of the full suite. To reproduce the stable selection
-after instantiating the root project, run this from the repository root.
+The same tests are part of the full suite. The quick stable job uses
+`--optimize=1` to reduce compilation time. Full CI and benchmarks keep
+Julia's usual optimization level. To reproduce the quick selection after
+instantiating the root project, run this from the repository root.
 
 ```julia
 include(".github/scripts/pr_tests.jl")
@@ -116,16 +125,36 @@ engine, extensions, dependencies or integration setup. Changes under `docs/`
 trigger documentation previews. Changes to the editor, its examples or
 test infrastructure trigger the browser tests.
 
-Every push to `main` runs the full suite with coverage on Linux, macOS and
-Windows, builds the docs, tests the editor and runs the downstream suites
-for PlantBiophysics, PlantGeom and XPalm. A release tag publishes the docs
-without repeating those test suites.
+Every push to `main` runs the full engine suite on Linux, macOS and Windows.
+Linux collects line coverage. CI also builds the docs, tests the editor and
+runs the downstream suites for PlantBiophysics, PlantGeom and XPalm. A release
+tag publishes the docs without repeating those test suites.
 
-To check a branch before merging, open **Actions**, select **CI**, choose
-**Run workflow** and select that branch. Leave `juliac_safe` unchecked to run
-the full suite and the downstream integrations. This is especially useful
-for changes to public APIs or model execution. The following workflows can
-also run independently.
+### Before merging a pull request
+
+Use the automatic checks while iterating. Once the branch is up to date
+with `main`, choose the additional checks that match the change.
+
+| Change | Recommended check |
+|---|---|
+| Local fix with a regression test | Run the affected file locally and check the automatic PR results. |
+| Engine change that affects multiple features | Run all engine tests on Linux with coverage. |
+| Public API, execution, dependencies or platform support | Run full CI including downstream integrations on the final revision. |
+
+With write access, open **Actions → CI → Run workflow** and select the PR
+branch in this repository. Check `linux_only` for the four Linux test jobs.
+Leave both boxes unchecked for full CI. A manual full run builds the docs
+without deploying them. You can also use the GitHub CLI from the repository.
+
+```sh
+gh workflow run CI.yml --ref my-branch -f linux_only=true
+```
+
+Omit `-f linux_only=true` to request full CI. Manual runs test the selected
+branch tip. Check that the run's commit matches the latest PR commit before
+merging. Automatic PR checks test GitHub's proposed merge with the base branch.
+
+### Other workflows
 
 - **Integration** runs the downstream suites alone.
 - **Benchmarks** compares the selected revision with the default branch.
@@ -226,7 +255,7 @@ were editing.
 ## Pull request checklist
 
 - Make sure the change is covered by tests.
-- Run the main test suite locally.
+- Run the affected tests locally and choose the pre-merge checks above.
 - Build the documentation locally if docstrings, examples, or APIs changed.
 - Review the affected docs pages and update them in the same pull request.
 - Check GitHub Actions after pushing.

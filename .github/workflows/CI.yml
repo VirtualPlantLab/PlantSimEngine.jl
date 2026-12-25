@@ -7,8 +7,13 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      linux_only:
+        description: Run all PlantSimEngine tests on Linux only (leave both boxes unchecked for full CI)
+        required: false
+        default: false
+        type: boolean
       juliac_safe:
-        description: Run the fixed and growing JuliaC safe integration tests
+        description: Run only the two JuliaC safe integration tests (overrides Linux only)
         required: false
         default: false
         type: boolean
@@ -31,8 +36,10 @@ jobs:
         with:
           version: "1"
       - uses: julia-actions/cache@v3
+      # Short PR cases spend nearly all their time compiling. Keep Julia's
+      # normal optimization level for the full suite and benchmarks.
       - name: Check simulation, coupled calls, batches and growth
-        shell: julia --project=. --threads=4 --check-bounds=yes --startup-file=no --color=yes {0}
+        shell: julia --project=. --threads=4 --optimize=1 --check-bounds=yes --startup-file=no --color=yes {0}
         run: |
           using Pkg
           Pkg.instantiate()
@@ -54,13 +61,11 @@ jobs:
       matrix:
         version:
           - "1"
-        os:
-          - ubuntu-latest
-          - macOS-latest
-          - windows-latest
-        shard: [1, 2, 3, 4]
-        include:
-          - { os: macOS-latest, version: "1", shard: 5 }
+        os: ${{ fromJSON(inputs.linux_only && '["ubuntu-latest"]' || '["ubuntu-latest","macOS-latest","windows-latest"]') }}
+        shard: [1, 2, 3, 4, 5]
+        exclude:
+          - { os: ubuntu-latest, shard: 5 }
+          - { os: windows-latest, shard: 5 }
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -69,12 +74,16 @@ jobs:
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: ${{ matrix.os == 'ubuntu-latest' }}
         env:
           JULIA_NUM_THREADS: 4
           PSE_TEST_SHARD_COUNT: ${{ matrix.os == 'macOS-latest' && 5 || 4 }}
           PSE_TEST_SHARD_INDEX: ${{ matrix.shard }}
       - uses: julia-actions/julia-processcoverage@v1
+        if: matrix.os == 'ubuntu-latest'
       - uses: codecov/codecov-action@v7
+        if: matrix.os == 'ubuntu-latest'
         with:
           files: lcov.info
 
@@ -82,7 +91,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && !inputs.juliac_safe)
+      (github.event_name == 'workflow_dispatch' && !inputs.juliac_safe && !inputs.linux_only)
     name: Julia 1.10 - Linux compatibility
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -108,14 +117,14 @@ jobs:
   # The manual CI entry point also runs the integration suite. On main
   # Integration already receives its own push event.
   downstream:
-    if: github.event_name == 'workflow_dispatch' && !inputs.juliac_safe
+    if: github.event_name == 'workflow_dispatch' && !inputs.juliac_safe && !inputs.linux_only
     permissions:
       actions: write
       contents: read
     uses: ./.github/workflows/Integration.yml
 
   changes:
-    if: github.event_name != 'workflow_dispatch' || !inputs.juliac_safe
+    if: github.event_name != 'workflow_dispatch' || (!inputs.juliac_safe && !inputs.linux_only)
     name: Select documentation and editor checks
     runs-on: ubuntu-latest
     permissions:
@@ -142,6 +151,7 @@ jobs:
             fi
             if git diff --quiet --no-renames HEAD^1 HEAD -- frontend examples Project.toml \
                 src/visualization src/model_discovery.jl src/PlantSimEngine.jl \
+                src/authoring.jl src/scenario_source.jl \
                 ext/PlantSimEngineGraphEditorExt.jl test/Project.toml 'test/*graph*'; then
               editor=false
             fi
@@ -162,6 +172,8 @@ jobs:
       statuses: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: julia-actions/setup-julia@v3
         with:
           version: "1"
@@ -173,7 +185,14 @@ jobs:
           Pkg.develop(PackageSpec(path=pwd()))
           Pkg.instantiate()
       - uses: julia-actions/julia-buildpkg@v1
+      - name: Check documentation without deploying a manual build
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          PLANTSIMENGINE_DOCS_BUILD_ONLY: "true"
+        shell: julia --project=docs --color=yes {0}
+        run: include(joinpath(pwd(), "docs", "make.jl"))
       - uses: julia-actions/julia-docdeploy@v1
+        if: github.event_name != 'workflow_dispatch'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}
