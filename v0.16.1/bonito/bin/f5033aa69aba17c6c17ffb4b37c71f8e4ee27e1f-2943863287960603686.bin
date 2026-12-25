@@ -1,0 +1,4 @@
+Èšk”Ù$1445be6a-eb63-4fa5-85ad-dc04dead41de¤rootÇ2Ç/j“Ù$1445be6a-eb63-4fa5-85ad-dc04dead41de¤rootÔÈ5‘È0k”Ù$1445be6a-eb63-4fa5-85ad-dc04dead41de¤rootÇ2Ç/j“Ù$1445be6a-eb63-4fa5-85ad-dc04dead41de¤rootÔÇÌ‚¨msg_type¡2§payloadÇµf“€Ùcif (typeof Bonito !== 'undefined' && Bonito.set_no_connection) {
+    Bonito.set_no_connection();
+}
+ÙL/home/runner/.julia/packages/Bonito/otB2C/src/connection/no-connection.jl:13
