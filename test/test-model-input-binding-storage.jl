@@ -1,30 +1,10 @@
+isdefined(@__MODULE__, :BindingTestModels) || include("fixtures/binding_models.jl")
+
 module ModelInputBindingStorageChecks
 
 using PlantSimEngine, Test
+using ..BindingTestModels: AbstractBinding_ReaderModel, Capture, Reader
 const PSE = PlantSimEngine
-
-PSE.@process "input_binding_storage_reader" verbose=false
-PSE.@process "input_binding_storage_capture" verbose=false
-
-struct Reader{T} <: AbstractInput_Binding_Storage_ReaderModel end
-Reader() = Reader{Float64}()
-PSE.inputs_(::Reader{T}) where {T} = (single=Required(Float32), values=Default(T[]))
-PSE.outputs_(::Reader) = (total=0.0,)
-function PSE.run!(::Reader, status, environment, constants, context)
-    status.total = Float64(status.single) + sum(bound_input(context, :values); init=0.0)
-    return nothing
-end
-
-struct Capture <: AbstractInput_Binding_Storage_CaptureModel
-    context::Base.RefValue{Any}
-end
-PSE.inputs_(::Capture) = NamedTuple()
-PSE.outputs_(::Capture) = (visits=0,)
-function PSE.run!(model::Capture, status, environment, constants, context)
-    model.context[] = context
-    status.visits += 1
-    return nothing
-end
 
 function fixture(; called=false)
     capture = Ref{Any}(nothing)
@@ -116,40 +96,61 @@ function ordinary_control(; called=false)
     return (; families, initial_families, future, totals)
 end
 
-@testset "real One and shared Many families close before compilation" begin
+@testset "explicit input binding storage" begin
     control = ordinary_control()
-    prototype = storage_prototype(control.families)
-    data = fixture()
-    simulation = prepare(data.model, prototype)
-    input_cache = simulation.compiled.input_bindings_by_target
-    @test valtype(input_cache) === Vector{eltype(prototype)}
-    @test isconcretetype(valtype(input_cache))
-    @test simulation.compiled.input_bindings !== prototype
-    @test eltype(simulation.compiled.input_bindings) === eltype(prototype)
-    @test isempty(check_carriers(data, simulation).carrier)
-    totals = [advance!(data, simulation)]
-    first_reference = birth!(data.model, :leaf_1, 7.0)
-    push!(totals, advance!(data, simulation))
-    first = check_carriers(data, simulation)
-    @test simulation.compiled.input_bindings_by_target === input_cache
-    @test any(cached -> cached === first, input_cache[(:reader, ObjectId(:a))])
-    @test only(parent(first.carrier)) === first_reference
-    carrier, source_ids = first.carrier, first.source_ids
-    second_reference = birth!(data.model, :leaf_2, 11.0)
-    push!(totals, advance!(data, simulation))
-    current = check_carriers(data, simulation)
-    @test current.carrier === carrier
-    @test current.source_ids === source_ids
-    @test all(actual === expected for (actual, expected) in
-        zip(parent(current.carrier), (first_reference, second_reference)))
-    @test totals == control.totals
-    @test all(binding -> typeof(binding) in control.families,
-        simulation.compiled.input_bindings)
-    @test isempty(prototype)
 
-    incomplete = storage_prototype(filter(B -> B !== typeof(control.future), control.families))
-    @test_throws "outside its prepared storage family" PSE._with_model_input_binding(
-        identity, incomplete, control.future)
+    @testset "real One and shared Many families close before compilation" begin
+        prototype = storage_prototype(control.families)
+        data = fixture()
+        simulation = prepare(data.model, prototype)
+        input_cache = simulation.compiled.input_bindings_by_target
+        @test valtype(input_cache) === Vector{eltype(prototype)}
+        @test isconcretetype(valtype(input_cache))
+        @test simulation.compiled.input_bindings !== prototype
+        @test eltype(simulation.compiled.input_bindings) === eltype(prototype)
+        @test isempty(check_carriers(data, simulation).carrier)
+        totals = [advance!(data, simulation)]
+        first_reference = birth!(data.model, :leaf_1, 7.0)
+        push!(totals, advance!(data, simulation))
+        first = check_carriers(data, simulation)
+        @test simulation.compiled.input_bindings_by_target === input_cache
+        @test any(cached -> cached === first, input_cache[(:reader, ObjectId(:a))])
+        @test only(parent(first.carrier)) === first_reference
+        carrier, source_ids = first.carrier, first.source_ids
+        second_reference = birth!(data.model, :leaf_2, 11.0)
+        push!(totals, advance!(data, simulation))
+        current = check_carriers(data, simulation)
+        @test current.carrier === carrier
+        @test current.source_ids === source_ids
+        @test all(actual === expected for (actual, expected) in
+            zip(parent(current.carrier), (first_reference, second_reference)))
+        @test totals == control.totals
+        @test all(binding -> typeof(binding) in control.families,
+            simulation.compiled.input_bindings)
+        @test isempty(prototype)
+
+        incomplete = storage_prototype(filter(B -> B !== typeof(control.future), control.families))
+        @test_throws "outside its prepared storage family" PSE._with_model_input_binding(
+            identity, incomplete, control.future)
+    end
+
+    @testset "explicit storage is admitted even after a clean zero-step preparation" begin
+        data = fixture()
+        previous = prepare(data.model)
+        anchor = PSE.refvalue(model_status(data.model, :anchor), :x)
+        prototype = storage_prototype(control.families)
+        current = prepare(data.model, prototype)
+        @test current.compiled !== previous.compiled
+        @test current.compiled.input_bindings !== previous.compiled.input_bindings
+        @test eltype(current.compiled.input_bindings) === eltype(prototype)
+        @test current_step(current) == 0
+        @test PSE.refvalue(model_status(data.model, :anchor), :x) === anchor
+        check_carriers(data, current)
+        @test isempty(prototype)
+
+        nonempty = [control.future]
+        @test_throws "Input binding storage must be an empty prototype" prepare(fixture().model, nonempty)
+    end
 end
 
 @testset "First leaf carries a different reference from the published empty Many" begin
@@ -444,7 +445,7 @@ end
     end
 end
 
-struct RequiredValues{T} <: AbstractInput_Binding_Storage_ReaderModel end
+struct RequiredValues{T} <: AbstractBinding_ReaderModel end
 PSE.inputs_(::RequiredValues{T}) where {T} = (values=Required(Vector{T}),)
 PSE.outputs_(::RequiredValues) = (total=0.0,)
 function PSE.run!(::RequiredValues, status, environment, constants, context)
@@ -543,25 +544,6 @@ end
     @test !haskey(model.registry.objects,ObjectId(:future))
     @test PSE.refvalue(reference,:x)[] === 9f0
     @test isempty(binding(simulation,:reader_b,:values).source_ids)
-end
-
-@testset "explicit storage is admitted even after a clean zero-step preparation" begin
-    control = ordinary_control()
-    data = fixture()
-    previous = prepare(data.model)
-    anchor = PSE.refvalue(model_status(data.model, :anchor), :x)
-    prototype = storage_prototype(control.families)
-    current = prepare(data.model, prototype)
-    @test current.compiled !== previous.compiled
-    @test current.compiled.input_bindings !== previous.compiled.input_bindings
-    @test eltype(current.compiled.input_bindings) === eltype(prototype)
-    @test current_step(current) == 0
-    @test PSE.refvalue(model_status(data.model, :anchor), :x) === anchor
-    check_carriers(data, current)
-    @test isempty(prototype)
-
-    nonempty = [control.future]
-    @test_throws "Input binding storage must be an empty prototype" prepare(fixture().model, nonempty)
 end
 
 @testset "zero input plans use the real empty binding family" begin
