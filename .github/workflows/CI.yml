@@ -13,13 +13,35 @@ on:
         default: false
         type: boolean
 concurrency:
-  # Skip intermediate builds: always.
-  # Cancel intermediate builds: only if it is a pull request build.
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+  # A newer PR commit supersedes the old one. Keep every push to main.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  quick:
+    if: github.event_name == 'pull_request'
+    name: Julia stable - Linux pull request tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1"
+      - uses: julia-actions/cache@v3
+      - name: Check simulation, coupled calls, batches and growth
+        shell: julia --project=. --threads=4 --check-bounds=yes --startup-file=no --color=yes {0}
+        run: |
+          using Pkg
+          Pkg.instantiate()
+          include(joinpath(pwd(), ".github", "scripts", "pr_tests.jl"))
+
   test:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.juliac_safe }}
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && !inputs.juliac_safe)
     name: Julia ${{ matrix.version }} - ${{ matrix.os }} - shard ${{ matrix.shard }}/${{ matrix.os == 'macOS-latest' && 5 || 4 }} - ${{ github.event_name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
@@ -55,8 +77,12 @@ jobs:
       - uses: codecov/codecov-action@v7
         with:
           files: lcov.info
+
   compat:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.juliac_safe }}
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && !inputs.juliac_safe)
     name: Julia 1.10 - Linux compatibility
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -78,8 +104,56 @@ jobs:
           @assert realpath(pkgdir(PlantSimEngine)) == realpath(pwd())
           include(joinpath(pwd(), "test", "test-model-runtime-matrix.jl"))
           include(joinpath(pwd(), "test", "test-prepared-daily-weather.jl"))
+
+  # The manual CI entry point also runs the integration suite. On main
+  # Integration already receives its own push event.
+  downstream:
+    if: github.event_name == 'workflow_dispatch' && !inputs.juliac_safe
+    permissions:
+      actions: write
+      contents: read
+    uses: ./.github/workflows/Integration.yml
+
+  changes:
+    if: github.event_name != 'workflow_dispatch' || !inputs.juliac_safe
+    name: Select documentation and editor checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      docs: ${{ steps.select.outputs.docs }}
+      editor: ${{ steps.select.outputs.editor }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: select
+        shell: bash
+        run: |
+          docs=true
+          editor=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # The first parent of the PR merge commit is the base revision.
+            # With renames disabled a file moved out of a directory still counts.
+            if git diff --quiet --no-renames HEAD^1 HEAD -- docs; then
+              docs=false
+            fi
+            if git diff --quiet --no-renames HEAD^1 HEAD -- frontend examples Project.toml \
+                src/visualization src/model_discovery.jl src/PlantSimEngine.jl \
+                ext/PlantSimEngineGraphEditorExt.jl test/Project.toml 'test/*graph*'; then
+              editor=false
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            editor=false
+          fi
+          echo "docs=$docs" >> "$GITHUB_OUTPUT"
+          echo "editor=$editor" >> "$GITHUB_OUTPUT"
+
   docs:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.juliac_safe }}
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
     name: Documentation
     runs-on: ubuntu-latest
     permissions:
@@ -103,15 +177,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}
-      - name: Run doctests
-        shell: julia --project=docs --color=yes {0}
-        run: |
-          using Documenter: DocMeta, doctest
-          using PlantSimEngine
-          DocMeta.setdocmeta!(PlantSimEngine, :DocTestSetup, :(using PlantSimEngine); recursive=true)
-          doctest(PlantSimEngine)
+
   graph-editor-e2e:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.juliac_safe }}
+    needs: changes
+    if: needs.changes.outputs.editor == 'true'
     name: Graph editor E2E
     runs-on: ubuntu-24.04
     container:

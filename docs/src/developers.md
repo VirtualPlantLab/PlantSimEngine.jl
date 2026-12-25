@@ -75,7 +75,7 @@ LiveServer.serve(dir="build", launch_browser=true)
 ```
 
 The existing documentation job builds and deploys the static files through
-Documenter, including pull-request previews. The website needs no running Julia
+Documenter, including previews for pull requests that change `docs/`. The website needs no running Julia
 server. Browser interactions can inspect exported data; rerunning a Julia model
 requires an execution backend.
 
@@ -100,28 +100,45 @@ a first run has allowed Julia to compile the code.
 
 ## CI workflows
 
-The repository uses these GitHub Actions workflows.
+Pull requests run a short set of Linux checks. **CI** tests simulation and
+daily weather on Julia 1.10, the minimum supported version. On stable Julia
+it also checks model calls, batches, growth and allocation between plants.
+The same tests are part of the full suite. To reproduce the stable selection
+after instantiating the root project, run this from the repository root.
 
-- `CI.yml` runs the full test suite with coverage on Linux, macOS and Windows
-  using the latest stable Julia release. A separate Linux job checks simulation
-  startup, resuming a simulation and daily weather inputs on Julia 1.10, the
-  minimum supported version. CI also builds the docs and tests the graph editor.
-  To test the [standalone executables](guides/compile_scenario.md), run **CI**
-  manually on the target branch with `juliac_safe` enabled. This separate run
-  builds and tests fixed and growing scenarios on Linux with JuliaC
-  `--trim=safe`. Ordinary pull request runs skip these two jobs.
-- `InteractiveDemo.yml` checks the reviewed WebAssembly files on relevant pull
-  requests. Run **Rebuild interactive demo** manually to compare fresh builds
-  with Julia and download the candidates for review.
-- `Integration.yml` checks downstream packages that depend on PlantSimEngine.
-- `Benchmarks.yml` compares the base and head of each pull request. Open the
-  AirspeedVelocity job summary for its time and memory tables. The workflow
-  also uploads the PlantBiophysics measurements as a CSV artifact.
+```julia
+include(".github/scripts/pr_tests.jl")
+```
+
+**Integration** checks the coupled Monteith, Fvcb and Medlyn models against
+PlantBiophysics' energy balance reference when a pull request changes the
+engine, extensions, dependencies or integration setup. Changes under `docs/`
+trigger documentation previews. Changes to the editor, its examples or
+test infrastructure trigger the browser tests.
+
+Every push to `main` runs the full suite with coverage on Linux, macOS and
+Windows, builds the docs, tests the editor and runs the downstream suites
+for PlantBiophysics, PlantGeom and XPalm. A release tag publishes the docs
+without repeating those test suites.
+
+To check a branch before merging, open **Actions**, select **CI**, choose
+**Run workflow** and select that branch. Leave `juliac_safe` unchecked to run
+the full suite and the downstream integrations. This is especially useful
+for changes to public APIs or model execution. The following workflows can
+also run independently.
+
+- **Integration** runs the downstream suites alone.
+- **Benchmarks** compares the selected revision with the default branch.
+  Open the AirspeedVelocity job summary for its time and memory tables.
+  The workflow also uploads the PlantBiophysics measurements as a CSV artifact.
+  Enable `full_performance` for the full downstream benchmarks.
+- **CI** with `juliac_safe` enabled builds and tests the fixed and growing
+  [standalone executables](guides/compile_scenario.md) on Linux with JuliaC
+  `--trim=safe`. This option runs only the two JuliaC jobs.
+- **Rebuild interactive demo** checks the reviewed WebAssembly files on
+  relevant pull requests. Run it manually to compare fresh builds with
+  Julia and download the candidates for review.
 - `register.yml` and `TagBot.yml` automate releases.
-
-If a change affects public APIs or execution behavior, check both `CI` and
-`Integration` before merging. Benchmark results are useful for regressions, but
-should be interpreted alongside the test results.
 
 Downstream tests run the test suites of packages that use PlantSimEngine, such
 as PlantBiophysics, against the proposed changes. If you maintain a package that

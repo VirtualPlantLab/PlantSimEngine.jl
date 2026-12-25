@@ -3,16 +3,49 @@ on:
   push:
     branches:
       - main
-    tags: "*"
   pull_request:
+    paths:
+      - "src/**"
+      - "ext/**"
+      - "Project.toml"
+      - ".github/workflows/Integration.yml"
+      - ".github/scripts/**"
   workflow_dispatch:
+  workflow_call:
 concurrency:
-  # Skip intermediate builds: always.
-  # Cancel intermediate builds: only if it is a pull request build.
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+  # A newer PR commit supersedes the old one. Keep every push to main.
+  group: Integration-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  leaf:
+    if: github.event_name == 'pull_request'
+    name: PlantBiophysics leaf energy balance
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: VEZY/PlantBiophysics.jl
+          ref: master
+          path: downstream
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1"
+      - uses: julia-actions/cache@v3
+      - name: Run the coupled leaf model with this PlantSimEngine checkout
+        shell: julia --project=downstream --threads=4 --check-bounds=yes --startup-file=no --color=yes {0}
+        run: |
+          using Pkg
+          Pkg.develop(PackageSpec(path=pwd()))
+          Pkg.instantiate()
+          include(joinpath(pwd(), ".github", "scripts", "pr_plantbiophysics.jl"))
+
   test:
+    if: github.event_name != 'pull_request'
     name: ${{ matrix.package.name }} - Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ github.event_name }}${{ matrix.test_args && ' - reference-regression' || '' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout_minutes || 60 }}
