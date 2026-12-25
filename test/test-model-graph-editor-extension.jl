@@ -695,8 +695,11 @@ end
 end
 
 
+# Export the same isolated copy as an editor with empty catalogs. Opening a
+# live session would also serialize the model once during initial persistence.
+editor_export_source(model) = Authoring.scenario_source(PlantSimEngine._model_graph_deepcopy(model))
+
 @testset "generated Julia code reconstructs templates and overrides" begin
-    editor_extension = Base.get_extension(PlantSimEngine, :PlantSimEngineGraphEditorExt)
     template = CompositeModelTemplate(
         (
             ModelSpec(EditorSourceModel(); name=:source, on=Many(scale=:Leaf), environment=Environment((provider=:model,)), output_routing=(signal=:stream_only,), every=Dates.Hour(2)),
@@ -720,15 +723,7 @@ end
             object_overrides=(Override(object=:leaf_b, application=:source, model=EditorSourceModel()),),
         ),
     )
-    session = edit_graph(original; port=0, open_browser=false, autosave=false)
-    code = try
-        PlantSimEngine.Authoring.scenario_source(
-            session.model;
-            environments=session.environments,
-        )
-    finally
-        close(session)
-    end
+    code = editor_export_source(original)
     @test occursin("defined in Main", code)
     @test occursin("using Dates", code)
     @test occursin("every=Hour(2)", code)
@@ -761,15 +756,7 @@ end
             ModelSpec(EditorSourceModel(); name=:local_source, on=One(id=:local_leaf)),
         ),
     ))
-    local_session = edit_graph(local_model; port=0, open_browser=false, autosave=false)
-    local_code = try
-        PlantSimEngine.Authoring.scenario_source(
-            local_session.model;
-            environments=local_session.environments,
-        )
-    finally
-        close(local_session)
-    end
+    local_code = editor_export_source(local_model)
     @test occursin("applications=(ModelSpec", local_code)
     restored_local = Base.include_string(Main, local_code, "generated_local_model_editor_test.jl")
     restored_local_application = only(only(model_objects(restored_local)).applications)
@@ -779,7 +766,6 @@ end
 end
 
 @testset "generated Julia code preserves status conversion" begin
-    editor_extension = Base.get_extension(PlantSimEngine, :PlantSimEngineGraphEditorExt)
     type_promotion = Dict(Float64 => Float32, Float32 => Float16)
     original = CompositeModel(
         Object(
@@ -794,24 +780,17 @@ end
     @test original_status.special === Float32(3)
 
     session = edit_graph(original; port=0, open_browser=false, autosave=false)
-    apply_edit!(
-        session,
-        SetModelObjectStatus(:typed_leaf, :special, 10.0),
-    )
-    edited_model = current_model(session)
+    edited_model, code = try
+        apply_edit!(session, SetModelObjectStatus(:typed_leaf, :special, 10.0))
+        current_model(session), Authoring.scenario_source(session.model; environments=session.environments)
+    finally
+        close(session)
+    end
     edited_status = only(model_objects(edited_model)).status
     @test edited_status.special === Float32(11)
     @test edited_model.status_conversion.rules ==
           (Float32 => Float16, Float64 => Float32)
     @test edited_model.status_conversion.transform isa EditorNamedStatusTransform
-    code = try
-        PlantSimEngine.Authoring.scenario_source(
-            session.model;
-            environments=session.environments,
-        )
-    finally
-        close(session)
-    end
     @test occursin(
         "PlantSimEngine.StatusConversionPolicy((Float32 => Float16, Float64 => Float32), Main.EditorNamedStatusTransform())",
         code,
@@ -872,20 +851,7 @@ end
         type_promotion=type_promotion,
         status_transform=anonymous_transform,
     )
-    closure_session = edit_graph(
-        closure_model;
-        port=0,
-        open_browser=false,
-        autosave=false,
-    )
-    closure_code = try
-        PlantSimEngine.Authoring.scenario_source(
-            closure_session.model;
-            environments=closure_session.environments,
-        )
-    finally
-        close(closure_session)
-    end
+    closure_code = editor_export_source(closure_model)
     @test occursin("# WARNING: The Composite model status_transform", closure_code)
     @test occursin("is not reconstructed", closure_code)
     @test occursin("Existing effective Status values are preserved", closure_code)

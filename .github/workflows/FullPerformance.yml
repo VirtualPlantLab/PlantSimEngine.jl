@@ -57,8 +57,10 @@ jobs:
   full-downstream-performance:
     name: PlantBiophysics and XPalm
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Cold XPalm package caches can take longer to build than the timed runs.
+    timeout-minutes: 180
     env:
+      JULIA_IMAGE_THREADS: "1"
       JULIA_NUM_THREADS: "1"
       JULIA_PKG_PRECOMPILE_AUTO: "0"
       PSE_BENCHMARK_INCLUDE_DOWNSTREAM: "true"
@@ -127,7 +129,7 @@ jobs:
 
       - name: Run XPalm performance and correctness checks
         # Leave time to upload checkpoint CSVs if the complete matrix stalls.
-        timeout-minutes: 35
+        timeout-minutes: 90
         env:
           XPALM_PROFILE: ${{ inputs.xpalm_profile || 'full' }}
         run: |

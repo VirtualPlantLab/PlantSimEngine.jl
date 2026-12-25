@@ -128,6 +128,7 @@ const TEST_GROUPS = (
     ),
     "Prepared environment inputs" => (
         "test-prepared-environment-inputs.jl",
+        "test-prepared-daily-weather.jl",
     ),
     "Transient manual-call context reuse" => (
         "test-model-call-context-cache.jl",
@@ -310,26 +311,39 @@ const TEST_GROUPS = (
     ),
 )
 
-# Prepared execution alone can take over two hours on Julia 1.10. On macOS
-# the reusable scenario tests also need a separate share of the three-hour job budget.
+# Keep whole groups in one process. The boundaries below use stable Julia
+# file timings from CI runs 51644911697 and 51752248287. The schema group
+# used to need a dedicated job on Julia 1.10, which now has its own check.
 function test_group_indices(index, count)
     count in (4, 5) || return index:count:length(TEST_GROUPS)
     group_index(name) = only(findall(group -> first(group) == name, TEST_GROUPS))
     prepared = group_index("Prepared execution schemas")
     reusable = group_index("Reusable scenario plans")
-    newborn = group_index("Newborn retained manual calls")
-    identities = group_index("Identity-aware Many inputs")
-    @assert prepared < reusable < newborn < identities
-    early = filter(i -> i != prepared && i != reusable, 1:(newborn - 1))
-    schemas = prepared:prepared
-    growth = newborn:(identities - 1)
-    remaining = identities:lastindex(TEST_GROUPS)
-    if count == 4
-        return (early, schemas, growth, [reusable; remaining])[index]
-    end
-    # Plan reuse takes about half an hour on macOS. Run it alongside the
-    # manual-call groups so the last group finishes within the job budget.
     calls = group_index("Accepted call evaluations")
-    return (filter(<(calls), early), schemas, growth, remaining,
-        [reusable; filter(>=(calls), early)])[index]
+    newborn = group_index("Newborn retained manual calls")
+    @assert prepared < reusable < calls < newborn
+    early = filter(i -> i != prepared && i != reusable, 1:(calls - 1))
+    if count == 4
+        identities = group_index("Identity-aware Many inputs")
+        multirate = group_index("Composite model multirate integration")
+        @assert newborn < identities < multirate
+        return (
+            early,
+            [prepared; calls:(newborn - 1); identities:(multirate - 1)],
+            newborn:(identities - 1),
+            [reusable; multirate:lastindex(TEST_GROUPS)],
+        )[index]
+    end
+    # macOS spends more time on manual calls and output metadata.
+    hard_calls = group_index("Composite model hard calls")
+    dispatch = group_index("Materialized manual-call dispatch")
+    metadata = group_index("Compile-local output name metadata")
+    @assert reusable < hard_calls < calls < dispatch < newborn < metadata
+    return (
+        filter(!=(hard_calls), early),
+        [prepared; dispatch:(newborn - 1); metadata],
+        newborn:(metadata - 1),
+        [hard_calls; (metadata + 1):lastindex(TEST_GROUPS)],
+        [reusable; calls:(dispatch - 1)],
+    )[index]
 end

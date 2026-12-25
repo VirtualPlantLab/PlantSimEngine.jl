@@ -30,11 +30,18 @@ PlantSimEngine currently has three main local environments:
 
 ### Main test suite
 
-Run the standard test suite from the repository root:
+Start a fresh Julia session with the repository root as the active project.
+For a quick check while editing a model, run a single test file by name.
 
 ```julia
-julia --project=test test/runtests.jl
+using Pkg
+Pkg.test(; test_args=["test-model-batch-calls.jl"])
 ```
+
+Run `Pkg.test()` for the whole engine suite on your machine. It includes
+the doctests and package checks. The downstream packages have separate
+workflows. If you have been reproducing a CI job locally, unset
+`PSE_TEST_SHARD_COUNT` and `PSE_TEST_SHARD_INDEX` before running the whole suite.
 
 The current public runtime is sequential. Running with multiple Julia threads
 does not enable a parallel Composite model executor; parallel execution remains roadmap
@@ -75,7 +82,7 @@ LiveServer.serve(dir="build", launch_browser=true)
 ```
 
 The existing documentation job builds and deploys the static files through
-Documenter, including pull-request previews. The website needs no running Julia
+Documenter, including previews for pull requests that change `docs/`. The website needs no running Julia
 server. Browser interactions can inspect exported data; rerunning a Julia model
 requires an execution backend.
 
@@ -100,26 +107,67 @@ a first run has allowed Julia to compile the code.
 
 ## CI workflows
 
-The repository uses these GitHub Actions workflows.
+Pull requests run a short set of Linux checks. **CI** tests simulation and
+daily weather on Julia 1.10, the minimum supported version. On stable Julia
+it also checks model calls, batches, growth and allocation between plants.
+The same tests are part of the full suite. The quick stable job uses
+`--optimize=1` to reduce compilation time. Full CI and benchmarks keep
+Julia's usual optimization level. To reproduce the quick selection after
+instantiating the root project, run this from the repository root.
 
-- `CI.yml` runs the test matrix, coverage checks, documentation build and
-  graph editor tests.
-  To test the [standalone executables](guides/compile_scenario.md), run **CI**
-  manually on the target branch with `juliac_safe` enabled. This separate run
-  builds and tests fixed and growing scenarios on Linux with JuliaC
-  `--trim=safe`. Ordinary pull request runs skip these two jobs.
-- `InteractiveDemo.yml` checks the reviewed WebAssembly files on relevant pull
-  requests. Run **Rebuild interactive demo** manually to compare fresh builds
-  with Julia and download the candidates for review.
-- `Integration.yml` checks downstream packages that depend on PlantSimEngine.
-- `Benchmarks.yml` compares the base and head of each pull request. Open the
-  AirspeedVelocity job summary for its time and memory tables. The workflow
-  also uploads the PlantBiophysics measurements as a CSV artifact.
+```julia
+include(".github/scripts/pr_tests.jl")
+```
+
+**Integration** checks the coupled Monteith, Fvcb and Medlyn models against
+PlantBiophysics' energy balance reference when a pull request changes the
+engine, extensions, dependencies or integration setup. Changes under `docs/`
+trigger documentation previews. Changes to the editor, its examples or
+test infrastructure trigger the browser tests.
+
+Every push to `main` runs the full engine suite on Linux, macOS and Windows.
+Linux collects line coverage. CI also builds the docs, tests the editor and
+runs the downstream suites for PlantBiophysics, PlantGeom and XPalm. A release
+tag publishes the docs without repeating those test suites.
+
+### Before merging a pull request
+
+Use the automatic checks while iterating. Once the branch is up to date
+with `main`, choose the additional checks that match the change.
+
+| Change | Recommended check |
+|---|---|
+| Local fix with a regression test | Run the affected file locally and check the automatic PR results. |
+| Engine change that affects multiple features | Run all engine tests on Linux with coverage. |
+| Public API, execution, dependencies or platform support | Run full CI including downstream integrations on the final revision. |
+
+With write access, open **Actions → CI → Run workflow** and select the PR
+branch in this repository. Check `linux_only` for the four Linux test jobs.
+Leave both boxes unchecked for full CI. A manual full run builds the docs
+without deploying them. You can also use the GitHub CLI from the repository.
+
+```sh
+gh workflow run CI.yml --ref my-branch -f linux_only=true
+```
+
+Omit `-f linux_only=true` to request full CI. Manual runs test the selected
+branch tip. Check that the run's commit matches the latest PR commit before
+merging. Automatic PR checks test GitHub's proposed merge with the base branch.
+
+### Other workflows
+
+- **Integration** runs the downstream suites alone.
+- **Benchmarks** compares the selected revision with the default branch.
+  Open the AirspeedVelocity job summary for its time and memory tables.
+  The workflow also uploads the PlantBiophysics measurements as a CSV artifact.
+  Enable `full_performance` for the full downstream benchmarks.
+- **CI** with `juliac_safe` enabled builds and tests the fixed and growing
+  [standalone executables](guides/compile_scenario.md) on Linux with JuliaC
+  `--trim=safe`. This option runs only the two JuliaC jobs.
+- **Rebuild interactive demo** checks the reviewed WebAssembly files on
+  relevant pull requests. Run it manually to compare fresh builds with
+  Julia and download the candidates for review.
 - `register.yml` and `TagBot.yml` automate releases.
-
-If a change affects public APIs or execution behavior, check both `CI` and
-`Integration` before merging. Benchmark results are useful for regressions, but
-should be interpreted alongside the test results.
 
 Downstream tests run the test suites of packages that use PlantSimEngine, such
 as PlantBiophysics, against the proposed changes. If you maintain a package that
@@ -207,7 +255,7 @@ were editing.
 ## Pull request checklist
 
 - Make sure the change is covered by tests.
-- Run the main test suite locally.
+- Run the affected tests locally and choose the pre-merge checks above.
 - Build the documentation locally if docstrings, examples, or APIs changed.
 - Review the affected docs pages and update them in the same pull request.
 - Check GitHub Actions after pushing.

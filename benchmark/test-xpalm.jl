@@ -7,75 +7,15 @@ using SHA
 using TOML
 using XPalm
 
-# Some XPalm development checkouts carry more than one historical reference.
-# Prefer the latest reviewed scientific change present in this checkout.
-function _xpalm_reference_baseline(xpalm_root)
-    for candidate in ("v0.7.0-catchup-dev", "v0.7.0-lifecycle-dev")
-        isdir(joinpath(xpalm_root, "test", "references", "regression", candidate)) &&
-            return candidate
-    end
-    return "v0.7.0"
+# Use the same scenario as XPalm's regression suite without running its tests.
+module XPalmReference
+using CSV, DataFrames, Dates, XPalm
+include(pkgdir(XPalm, "test", "reference_regression_helpers.jl"))
 end
 
-function _xpalm_reference_identity(baseline)
-    if baseline == "v0.7.0"
-        return (
-            source_commit="d4ded8891d03f85bb5691b89572a4e003ac6eb7a",
-            scientific_change=nothing,
-            predecessor=nothing,
-            csv_sha256=(
-                "trajectory_checkpoints.csv" => "5b4b6cdd2bddcf63393810a5bfb825c8081b221517ad8f97decfb3a8edad0b95",
-                "harvest_events.csv" => "c887048a8530f5c7834964ace71e2660b8b1a189b275787172da348116522b77",
-                "summary.csv" => "ea1d0e929b13f379e9924f35d058bd7f895695268004b6603ec1101255df50e0",
-            ),
-        )
-    elseif baseline == "v0.7.0-lifecycle-dev"
-        return (
-            source_commit="af45322f7ca15ac8fa5b960ece8df25741124653",
-            scientific_change="reproductive-lifecycle-and-rooted-recharge",
-            predecessor="v0.7.0",
-            csv_sha256=(
-                "trajectory_checkpoints.csv" => "96d059e2b282597195e27a9ff54ae1cf9fd42d617b29d1da9488d952e8e2cb45",
-                "harvest_events.csv" => "3470b5d9df2a1cf13fedfc7284a06eba5642895648cb929be36287caec490a23",
-                "summary.csv" => "5db0313932cb50e3835e5cabe25118b8cd874a03368bbc44b4d6daf152fed6bb",
-            ),
-        )
-    elseif baseline == "v0.7.0-catchup-dev"
-        return (
-            source_commit="7650eccf039a7d2b9cf3263d2d77292bbaea876a",
-            scientific_change="reproductive-lifecycle-rooted-recharge-and-bunch-growth-recovery",
-            predecessor="v0.7.0",
-            csv_sha256=(
-                "trajectory_checkpoints.csv" => "f742f74f7db90cc7b6f119f2301cc47638be7604b3aeaeffcba994cd03ad06f7",
-                "harvest_events.csv" => "3ca7c853d248dede8fba4dc849ac9b5e3c9358c7c5442a27ee454b74cfc2a90f",
-                "summary.csv" => "4e02b8f5c285240df00f08796bde5a6cd5091b975383552ae1b6700563d2b99e",
-            ),
-        )
-    end
-    error("Unsupported XPalm numerical reference: $(baseline).")
-end
-
-const XPALM_REFERENCE_BASELINE =
-    _xpalm_reference_baseline(dirname(dirname(pathof(XPalm))))
-
-const XPALM_REFERENCE_BENCHMARK_VARIABLES = Dict{Symbol,Any}(
-    :Scene => (:lai, :leaf_area, :aPPFD),
-    :Plant => (
-        :plant_age,
-        :leaf_area,
-        :aPPFD,
-        :Rm,
-        :carbon_assimilation,
-        :phytomer_count,
-        :biomass_bunch_harvested,
-        :biomass_bunch_harvested_cum,
-        :n_bunches_harvested,
-        :n_bunches_harvested_cum,
-        :biomass_oil_harvested,
-        :biomass_oil_harvested_cum,
-    ),
-    :Soil => (:ftsw, :root_depth),
-)
+const XPALM_REFERENCE_BASELINE = XPalmReference.REFERENCE_REGRESSION_BASELINE
+const XPALM_REFERENCE_RELPATH =
+    joinpath("test", "references", "regression", XPALM_REFERENCE_BASELINE)
 
 const XPALM_SMALL_BENCHMARK_VARIABLES = Dict{Symbol,Any}(
     :Scene => (:lai,),
@@ -117,7 +57,7 @@ end
 
 function _xpalm_benchmark_meteo(; nsteps=nothing)
     meteo = CSV.read(
-        joinpath(dirname(dirname(pathof(XPalm))), "0-data", "meteo.csv"),
+        pkgdir(XPalm, "0-data", "meteo.csv"),
         DataFrame,
     )
     :duration in propertynames(meteo) ||
@@ -169,7 +109,7 @@ end
 
 function xpalm_reference_param_create(; nsteps=nothing)
     return _xpalm_benchmark_scene(
-        XPALM_REFERENCE_BENCHMARK_VARIABLES;
+        XPalmReference.REFERENCE_REGRESSION_VARIABLES;
         nsteps=nsteps,
     )
 end
@@ -179,7 +119,7 @@ function xpalm_reference_end_to_end(; nsteps=nothing)
     return XPalm.xpalm(
         meteo,
         DataFrame;
-        vars=XPALM_REFERENCE_BENCHMARK_VARIABLES,
+        vars=XPalmReference.REFERENCE_REGRESSION_VARIABLES,
         architecture=false,
         palm=XPalm.Palm(
             initiation_age=0,
@@ -236,34 +176,22 @@ function xpalm_reference_param_run(
     )
 end
 
-function xpalm_reference_full_cycle_expected_state(;
-    xpalm_root=dirname(dirname(pathof(XPalm))),
-    baseline=_xpalm_reference_baseline(xpalm_root),
-)
-    identity = _xpalm_reference_identity(baseline)
-    reference_dir = joinpath(
-        xpalm_root, "test", "references", "regression", baseline,
-    )
-    metadata = TOML.parsefile(joinpath(reference_dir, "metadata.toml"))
+function xpalm_reference_full_cycle_expected_state(; xpalm_root=pkgdir(XPalm))
+    reference_dir = joinpath(xpalm_root, XPALM_REFERENCE_RELPATH)
+    metadata_path = joinpath(reference_dir, "metadata.toml")
+    isfile(metadata_path) || error("Missing active XPalm reference at $(metadata_path).")
+    metadata = TOML.parsefile(metadata_path)
     source = metadata["source"]
     inputs = metadata["inputs"]
-    source["baseline_id"] == baseline ||
-        error("XPalm benchmark reference baseline does not match $(baseline).")
-    source["xpalm_commit"] == identity.source_commit ||
-        error("XPalm benchmark reference source commit has changed; review its provenance.")
-    isequal(get(source, "scientific_change_id", nothing), identity.scientific_change) &&
-        isequal(get(source, "predecessor_baseline", nothing), identity.predecessor) ||
-        error("XPalm benchmark reference identifies a different scientific change.")
+    source["baseline_id"] == XPALM_REFERENCE_BASELINE ||
+        error("XPalm benchmark metadata does not match the active reference.")
     seeds = metadata["stochastic_configuration"]
     seeds["sex_determination_seed"] == 1 && seeds["abortion_seed"] == 1 ||
         error("XPalm benchmark reference uses different stochastic seeds.")
-    for (file, expected) in identity.csv_sha256
-        bytes2hex(SHA.sha256(read(joinpath(reference_dir, file)))) == expected ||
+    hashes = metadata["fixture"]["csv_sha256"]
+    for file in ("trajectory_checkpoints.csv", "harvest_events.csv", "summary.csv")
+        bytes2hex(SHA.sha256(read(joinpath(reference_dir, file)))) == get(hashes, file, nothing) ||
             error("XPalm benchmark reference data changed: $(file).")
-    end
-    if identity.scientific_change !== nothing
-        metadata["fixture"]["csv_sha256"] == Dict(identity.csv_sha256) ||
-            error("XPalm benchmark reference data provenance has changed.")
     end
     source["parameter_source"] == "XPalm.default_parameters()" ||
         error("XPalm benchmark reference uses a different parameter scenario.")

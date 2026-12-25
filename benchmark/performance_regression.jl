@@ -53,13 +53,7 @@ end
 function _performance_fixture_hash(xpalm_root)
     paths = (
         joinpath(xpalm_root, "0-data", "meteo.csv"),
-        joinpath(
-            xpalm_root,
-            "test",
-            "references",
-            "regression",
-            XPALM_REFERENCE_BASELINE,
-        ),
+        joinpath(xpalm_root, XPALM_REFERENCE_RELPATH),
     )
     entries = String[
         string(relpath(path, xpalm_root), '\0', _performance_path_hash(path))
@@ -70,7 +64,7 @@ end
 
 function _performance_metadata(; warmup_policy)
     pse_root = dirname(@__DIR__)
-    xpalm_root = dirname(dirname(pathof(XPalm)))
+    xpalm_root = pkgdir(XPalm)
     plantbiophysics_source = Base.find_package("PlantBiophysics")
     plantbiophysics_root = isnothing(plantbiophysics_source) ?
                            nothing :

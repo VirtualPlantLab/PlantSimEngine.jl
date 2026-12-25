@@ -69,6 +69,7 @@ include("time/runtime/clocks.jl")
 include("time/runtime/output_export.jl")
 include("time/runtime/environment_sampling.jl")
 include("time/runtime/environment_backends.jl")
+include("time/runtime/daily_weather.jl")
 
 # Static CompositeModel graph compilation and visualization:
 include("visualization/model_graph_view.jl")

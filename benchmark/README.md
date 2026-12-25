@@ -14,9 +14,19 @@ uses the compatible PlantGeom source instead of an older registry release.
 The full downstream benchmarks run on demand, for example before a release or
 after changes to the engine's performance. In GitHub Actions, manually run
 `Full downstream performance`, or run `Benchmarks` with `full_performance` enabled.
-There is no scheduled or tag-triggered full run. The regular CI, integration tests,
-and PR benchmarks keep their existing triggers. `Pkg.test()` for PlantSimEngine
-does not run the downstream benchmarks.
+For a branch comparison, run `Benchmarks` on that branch with `full_performance`
+unchecked. This compares the branch with the default branch and runs the
+PlantBiophysics benchmark. Both benchmark modes are manual. Pull requests
+and `Pkg.test()` skip the benchmarks.
+
+The integration jobs test the proposed PlantSimEngine change with XPalm's
+`main` branch. XPalm's own regression suite checks the 4,160-day trajectory
+and harvests. The full performance workflow also defaults to XPalm `main`.
+It reads the active reference and output variables from XPalm's
+`test/reference_regression_helpers.jl`, then compares the final step, phytomer
+count, LAI and FTSW with that reference outside the timed runs. A missing
+or inconsistent reference stops the benchmark. Each report records the XPalm
+commit, reference name and input hash.
 
 For a local downstream run, follow the environment setup in
 `.github/workflows/FullPerformance.yml`, then set
