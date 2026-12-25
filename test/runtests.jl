@@ -56,10 +56,15 @@ else
                     for file in files
                         @info "Test file start" group_index file
                         file_started_at = time_ns()
+                        timing = nothing
                         try
-                            include(file)
+                            timing = @timed include(file)
                         finally
-                            @info "Test file end" group_index file elapsed_seconds=(time_ns() - file_started_at) / 1.0e9
+                            # Julia 1.11 added compilation counters to @timed.
+                            elapsed_seconds = (time_ns() - file_started_at) / 1.0e9
+                            compile_seconds = hasproperty(timing, :compile_time) ? timing.compile_time : missing
+                            recompile_seconds = hasproperty(timing, :recompile_time) ? timing.recompile_time : missing
+                            @info "Test file end" group_index file elapsed_seconds compile_seconds recompile_seconds
                         end
                     end
                 end

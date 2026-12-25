@@ -1,11 +1,12 @@
+isdefined(@__MODULE__, :BindingTestModels) || include("fixtures/binding_models.jl")
+
 module ModelBindingIndexIdentityChecks
 
 using PlantSimEngine, Test
+using ..BindingTestModels: AbstractBinding_ReaderModel, Capture, Reader
 const PSE = PlantSimEngine
 
 PSE.@process "binding_index_leaf" verbose=false
-PSE.@process "binding_index_capture" verbose=false
-PSE.@process "binding_index_reader" verbose=false
 
 struct Leaf <: AbstractBinding_Index_LeafModel end
 PSE.inputs_(::Leaf) = NamedTuple()
@@ -13,26 +14,9 @@ PSE.outputs_(::Leaf) = (x=0f0,)
 PSE.run!(::Leaf, status, environment, constants, context) =
     (status.x += 1f0; nothing)
 
-struct Capture <: AbstractBinding_Index_CaptureModel
-    context::Base.RefValue{Any}
-end
-PSE.inputs_(::Capture) = NamedTuple()
-PSE.outputs_(::Capture) = (visits=0,)
-function PSE.run!(model::Capture, status, environment, constants, context)
-    model.context[] = context
-    status.visits += 1
-    return nothing
-end
-
-struct Reader <: AbstractBinding_Index_ReaderModel end
-struct ManyReader <: AbstractBinding_Index_ReaderModel end
-PSE.inputs_(::Reader) = (single=Required(Float32), values=Default(Float64[]))
+struct ManyReader <: AbstractBinding_ReaderModel end
 PSE.inputs_(::ManyReader) = (values=Default(Float64[]),)
-PSE.outputs_(::Union{Reader,ManyReader}) = (total=0.0,)
-function PSE.run!(::Reader, status, environment, constants, context)
-    status.total = Float64(status.single) + sum(bound_input(context, :values); init=0.0)
-    return nothing
-end
+PSE.outputs_(::ManyReader) = (total=0.0,)
 function PSE.run!(::ManyReader, status, environment, constants, context)
     status.total = sum(bound_input(context, :values); init=0.0)
     return nothing
@@ -158,8 +142,7 @@ end
     @test PSE._instance_for_object(model, root.id) === instance
 end
 
-function call_fixture(closed)
-    capture = Ref{Any}(nothing)
+function call_model(closed, capture=Ref{Any}(nothing))
     model = CompositeModel(
         Object(:root; scale=:Plant, status=Status(visits=0)),
         Object(:other; scale=:Plant, status=Status(visits=0)),
@@ -172,7 +155,12 @@ function call_fixture(closed)
                 many=Many(scale=:Leaf, within=Subtree(), application=:leaf))),
             ModelSpec(Leaf(); name=:leaf, on=Many(scale=:Leaf)),
         ))
-    closed && (model = PSE._with_object_id_domain(model))
+    return closed ? PSE._with_object_id_domain(model) : model
+end
+
+function call_fixture(closed)
+    capture = Ref{Any}(nothing)
+    model = call_model(closed, capture)
     simulation = run!(model; steps=0, outputs=:all)
     target = only(only(only(simulation.execution_plan.groups).batches).targets)
     return (; model, simulation, capture, context=target.context)
@@ -431,8 +419,8 @@ end
 end
 
 @testset "selector diagnostics preserve available labels and suggestions" begin
-    ordinary = call_fixture(false).model
-    closed = call_fixture(true).model
+    ordinary = call_model(false)
+    closed = call_model(true)
     message(model, selector) = try
         resolve_object_ids(model, selector)
         ""

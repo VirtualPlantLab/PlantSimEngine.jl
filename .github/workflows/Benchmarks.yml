@@ -1,7 +1,5 @@
 name: Benchmarks
 on:
-  pull_request:
-    branches: [ main ]
   workflow_dispatch:
     inputs:
       full_performance:
@@ -13,7 +11,7 @@ permissions:
   contents: read
 jobs:
   bench:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.full_performance }}
+    if: ${{ !inputs.full_performance }}
     name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }} - ${{
       github.event_name }}
     runs-on: ${{ matrix.os }}
@@ -34,12 +32,12 @@ jobs:
       - uses: MilesCranmer/AirspeedVelocity.jl@action-v1
         with:
           julia-version: ${{ matrix.version }}
-          rev: ${{ github.event.pull_request.base.sha || github.event.repository.default_branch }},${{ github.event.pull_request.head.sha || github.sha }}
-          bench-on: ${{ github.event.pull_request.head.sha || github.sha }}
+          rev: ${{ github.event.repository.default_branch }},${{ github.sha }}
+          bench-on: ${{ github.sha }}
           job-summary: 'true'
 
   plantbiophysics:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.full_performance }}
+    if: ${{ !inputs.full_performance }}
     name: PlantBiophysics multi-timestep
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -53,7 +51,7 @@ jobs:
       - name: Check out PlantSimEngine
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.ref }}
+          ref: ${{ github.sha }}
 
       - name: Check out PlantBiophysics
         uses: actions/checkout@v7
@@ -103,7 +101,7 @@ jobs:
           retention-days: 30
 
   full-performance:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_performance }}
+    if: ${{ inputs.full_performance }}
     uses: ./.github/workflows/FullPerformance.yml
     with:
       xpalm_ref: main

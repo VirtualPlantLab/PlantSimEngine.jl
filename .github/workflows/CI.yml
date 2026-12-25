@@ -7,23 +7,51 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      linux_only:
+        description: Run all PlantSimEngine tests on Linux only (leave both boxes unchecked for full CI)
+        required: false
+        default: false
+        type: boolean
       juliac_safe:
-        description: Run the fixed and growing JuliaC safe integration tests
+        description: Run only the two JuliaC safe integration tests (overrides Linux only)
         required: false
         default: false
         type: boolean
 concurrency:
-  # Skip intermediate builds: always.
-  # Cancel intermediate builds: only if it is a pull request build.
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+  # A newer PR commit supersedes the old one. Keep every push to main.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  quick:
+    if: github.event_name == 'pull_request'
+    name: Julia stable - Linux pull request tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1"
+      - uses: julia-actions/cache@v3
+      # Short PR cases spend nearly all their time compiling. Keep Julia's
+      # normal optimization level for the full suite and benchmarks.
+      - name: Check simulation, coupled calls, batches and growth
+        shell: julia --project=. --threads=4 --optimize=1 --check-bounds=yes --startup-file=no --color=yes {0}
+        run: |
+          using Pkg
+          Pkg.instantiate()
+          include(joinpath(pwd(), ".github", "scripts", "pr_tests.jl"))
+
   test:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.juliac_safe }}
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && !inputs.juliac_safe)
     name: Julia ${{ matrix.version }} - ${{ matrix.os }} - shard ${{ matrix.shard }}/${{ matrix.os == 'macOS-latest' && 5 || 4 }} - ${{ github.event_name }}
     runs-on: ${{ matrix.os }}
-    # Cold compilation of the nested call tests can take 170 minutes on macOS 1.10.
-    timeout-minutes: ${{ matrix.os == 'macOS-latest' && matrix.version == '1.10' && 225 || 180 }}
+    timeout-minutes: 180
     permissions:
       # needed to allow julia-actions/cache to proactively delete old caches that it has created
       actions: write
@@ -32,16 +60,12 @@ jobs:
       fail-fast: false
       matrix:
         version:
-          - "1.10"
           - "1"
-        os:
-          - ubuntu-latest
-          - macOS-latest
-          - windows-latest
-        shard: [1, 2, 3, 4]
-        include:
-          - { os: macOS-latest, version: "1", shard: 5 }
-          - { os: macOS-latest, version: "1.10", shard: 5 }
+        os: ${{ fromJSON(inputs.linux_only && '["ubuntu-latest"]' || '["ubuntu-latest","macOS-latest","windows-latest"]') }}
+        shard: [1, 2, 3, 4, 5]
+        exclude:
+          - { os: ubuntu-latest, shard: 5 }
+          - { os: windows-latest, shard: 5 }
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -50,16 +74,96 @@ jobs:
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: ${{ matrix.os == 'ubuntu-latest' }}
         env:
           JULIA_NUM_THREADS: 4
           PSE_TEST_SHARD_COUNT: ${{ matrix.os == 'macOS-latest' && 5 || 4 }}
           PSE_TEST_SHARD_INDEX: ${{ matrix.shard }}
       - uses: julia-actions/julia-processcoverage@v1
+        if: matrix.os == 'ubuntu-latest'
       - uses: codecov/codecov-action@v7
+        if: matrix.os == 'ubuntu-latest'
         with:
           files: lcov.info
+
+  compat:
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && !inputs.juliac_safe && !inputs.linux_only)
+    name: Julia 1.10 - Linux compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1.10"
+      - uses: julia-actions/cache@v3
+      - name: Check simulation and daily weather on the minimum Julia version
+        shell: julia --project=. --startup-file=no --color=yes {0}
+        run: |
+          using Pkg
+          Pkg.instantiate()
+          using PlantSimEngine
+          @assert realpath(pkgdir(PlantSimEngine)) == realpath(pwd())
+          include(joinpath(pwd(), "test", "test-model-runtime-matrix.jl"))
+          include(joinpath(pwd(), "test", "test-prepared-daily-weather.jl"))
+
+  # The manual CI entry point also runs the integration suite. On main
+  # Integration already receives its own push event.
+  downstream:
+    if: github.event_name == 'workflow_dispatch' && !inputs.juliac_safe && !inputs.linux_only
+    permissions:
+      actions: write
+      contents: read
+    uses: ./.github/workflows/Integration.yml
+
+  changes:
+    if: github.event_name != 'workflow_dispatch' || (!inputs.juliac_safe && !inputs.linux_only)
+    name: Select documentation and editor checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      docs: ${{ steps.select.outputs.docs }}
+      editor: ${{ steps.select.outputs.editor }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: select
+        shell: bash
+        run: |
+          docs=true
+          editor=true
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # The first parent of the PR merge commit is the base revision.
+            # With renames disabled a file moved out of a directory still counts.
+            if git diff --quiet --no-renames HEAD^1 HEAD -- docs; then
+              docs=false
+            fi
+            if git diff --quiet --no-renames HEAD^1 HEAD -- frontend examples Project.toml \
+                src/visualization src/model_discovery.jl src/PlantSimEngine.jl \
+                src/authoring.jl src/scenario_source.jl \
+                ext/PlantSimEngineGraphEditorExt.jl test/Project.toml 'test/*graph*'; then
+              editor=false
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            editor=false
+          fi
+          echo "docs=$docs" >> "$GITHUB_OUTPUT"
+          echo "editor=$editor" >> "$GITHUB_OUTPUT"
+
   docs:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.juliac_safe }}
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
     name: Documentation
     runs-on: ubuntu-latest
     permissions:
@@ -68,6 +172,8 @@ jobs:
       statuses: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: julia-actions/setup-julia@v3
         with:
           version: "1"
@@ -79,19 +185,21 @@ jobs:
           Pkg.develop(PackageSpec(path=pwd()))
           Pkg.instantiate()
       - uses: julia-actions/julia-buildpkg@v1
+      - name: Check documentation without deploying a manual build
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          PLANTSIMENGINE_DOCS_BUILD_ONLY: "true"
+        shell: julia --project=docs --color=yes {0}
+        run: include(joinpath(pwd(), "docs", "make.jl"))
       - uses: julia-actions/julia-docdeploy@v1
+        if: github.event_name != 'workflow_dispatch'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}
-      - name: Run doctests
-        shell: julia --project=docs --color=yes {0}
-        run: |
-          using Documenter: DocMeta, doctest
-          using PlantSimEngine
-          DocMeta.setdocmeta!(PlantSimEngine, :DocTestSetup, :(using PlantSimEngine); recursive=true)
-          doctest(PlantSimEngine)
+
   graph-editor-e2e:
-    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.juliac_safe }}
+    needs: changes
+    if: needs.changes.outputs.editor == 'true'
     name: Graph editor E2E
     runs-on: ubuntu-24.04
     container:
