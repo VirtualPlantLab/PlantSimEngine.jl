@@ -105,12 +105,14 @@ function fixture(::Type{T}) where {T}
     return (; model, simulation, parent, backend, owner_capture, middle_capture, hook)
 end
 
-@noinline function prepare_context(target, environment; reuse=true, time=target.time, publish=false)
+@noinline function prepare_context(target, environment; reuse=true, time=target.time,
+    publish=false, retention=target.output_retention,
+)
     return PSE._prepare_cached_call_context!(
         target.context_cache, reuse, target.compiled, target.environment_bindings,
         target.application, target.object_id, target.bound_inputs, target.output_targets,
         target.execution_target.call_bindings,
-        target.temporal_streams, target.output_retention, time, target.constants,
+        target.temporal_streams, retention, time, target.constants,
         publish, environment,
     )
 end
@@ -267,6 +269,33 @@ end
 end
 context_reuse_allocations(target, environment, count) =
     @allocated repeat_contexts(target, environment, count)
+
+@testset "dynamic trial reuse keeps typed descendants and checks the retention owner" begin
+    parent = fixture(Float64).parent
+    @test !(parent.temporal_streams isa PSE.FixedRuntimeStorage)
+    first_trial = Trial((30.0, 40.0))
+    second_trial = Trial((31.0, 41.0))
+    context = prepare_context(parent, first_trial)
+    @test !isempty(context.calls)
+    @test prepare_context(parent, second_trial; time=2.0, publish=true) === context
+    @test context.environment === second_trial
+    @test context.time == 2.0 && context.publication_allowed
+    context_reuse_allocations(parent, second_trial, 10)
+    @test context_reuse_allocations(parent, second_trial, 100) == 0
+
+    # Identical requests, even using the same tables, do not transfer ownership.
+    plan = parent.output_retention
+    replacement = PSE.OutputRetentionPlan(plan.retain_all, plan.temporal_dependencies,
+        plan.requested_outputs, plan.dependency_horizons, plan.retained_outputs_by_application,
+        plan.accepted_call_times)
+    @test PSE._same_model_output_retention(plan, replacement)
+    refreshed = prepare_context(parent, second_trial; retention=replacement)
+    @test refreshed !== context
+    @test refreshed.output_retention === replacement
+    @test all(child -> child.output_retention === replacement, refreshed.calls)
+    @test prepare_context(parent, first_trial; retention=replacement) === refreshed
+    @test prepare_context(parent, first_trial).output_retention === plan
+end
 
 struct OptionalMiddle{T} <: AbstractTyped_Context_Clone_MiddleModel
     initial::T

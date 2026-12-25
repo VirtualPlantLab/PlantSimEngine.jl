@@ -40,6 +40,24 @@ end
     @test reference[] === 7.0
 end
 
+@testset "an explicit producer ID narrows registered candidates without inventing a producer" begin
+    model = CompositeModel(Object(:other; scale=:Scene); applications=(
+        ModelSpec(Source(7.0); name=:delivery, on=Many(id=:writer),
+            outputs_to=(OutputTo(Many(SceneScope(), scale=:Leaf)),)),))
+    leaf = Object(:leaf; scale=:Leaf, status=Status(x=2.0))
+    manifest = PSE._prepared_status_manifest(model)
+    owner, _, route = only(PSE._object_birth_recipe(manifest, leaf).destinations)
+    topology = PSE._prepared_status_topology(model, leaf, leaf.id, leaf.parent)
+    @test isempty(PSE._prepared_status_context_ids(model, owner, route, leaf, topology))
+
+    # A missing SceneScope producer still permits prospective status data.
+    register_object!(model, leaf)
+    register_object!(model, Object(:writer; scale=:Scene))
+    @test PSE._prepared_status_context_ids(model, owner, route, leaf, model) == (ObjectId(:writer),)
+    run!(model; steps=1, outputs=:none)
+    @test model_status(model, :leaf).x == 7.0
+end
+
 @testset "public metadata edits update registered producer scale candidates" begin
     model = CompositeModel(Object(:plant; scale=:Plant),
         Object(:producer; scale=:Dormant, parent=:plant); applications=(
