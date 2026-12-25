@@ -236,6 +236,21 @@ end
     @test_throws "does not resolve requested object" call_targets(context, :left; objects=(1,))
 end
 
+@testset "call batches own their membership and preserve the ID domain" begin
+    data = fixture(; transform=PSE._with_object_id_domain,
+        left_selector=One(id=1, within=SceneScope(), application=:leaf))
+    leaf = data.simulation.compiled.applications_by_id[:leaf]
+    partial = PSE._partial_model_application(leaf, [ObjectId(1)])
+    for calls in (data.left, data.right)
+        binding = calls.binding
+        ids = PSE._call_target_ids_for_application(binding, partial)
+        @test ids == [ObjectId(1)]
+        @test eltype(ids) === Union{ObjectId{Symbol},ObjectId{Int}}
+        @test ids !== binding.callee_object_ids
+        @test ids !== partial.target_ids
+    end
+end
+
 @testset "closed memberships use the global future identity schema" begin
     data = fixture(; transform=PSE._with_object_id_domain)
     I = Union{ObjectId{Symbol},ObjectId{Int}}

@@ -12,6 +12,10 @@
 PlantSimEngine is a Julia framework for composing soil-plant-atmosphere
 simulations from reusable process models.
 
+**Run CPU and GPU models in the same simulation.** See how to
+[batch leaf calculations on a GPU](examples/batch_processing)
+while other models run on the CPU. The same scene also runs entirely on the CPU.
+
 A modeler writes generic kernels with:
 
 - `inputs_` declarations using `Required(T)` or `Default(value)`

@@ -1,19 +1,22 @@
+# Compiled plans have a single owner and read-only fields. Store them by
+# reference so a scenario and its bindings can share the same declarations
+# without inlining large heterogeneous tuples in every compiled caller.
 """
-Immutable scenario-level metadata for one model application. Runtime object
+Read-only scenario metadata for one model application. Runtime object
 membership is stored separately in [`CompiledModelApplication`](@ref).
 """
-struct CompiledApplicationPlan{S,AT,TM,TS,CL,P,CP}
-    slot::Int
-    id::Symbol
-    spec::S
-    process::Symbol
-    name::Union{Nothing,Symbol}
-    applies_to::AT
-    target_matcher::TM
-    timestep::TS
-    clock::CL
-    ports::P
-    call_plans::CP
+mutable struct CompiledApplicationPlan{S,AT,TM,TS,CL,P,CP}
+    const slot::Int
+    const id::Symbol
+    const spec::S
+    const process::Symbol
+    const name::Union{Nothing,Symbol}
+    const applies_to::AT
+    const target_matcher::TM
+    const timestep::TS
+    const clock::CL
+    const ports::P
+    const call_plans::CP
 end
 
 """
@@ -68,24 +71,24 @@ _input_route_input(::InputRouteTag{INPUT}) where {INPUT} = INPUT
 _input_route_source(::InputRouteTag{INPUT,SOURCE}) where {INPUT,SOURCE} = Val(SOURCE)
 _input_route_from_status(::InputRouteTag{INPUT,SOURCE,FROM_STATUS}) where {INPUT,SOURCE,FROM_STATUS} = FROM_STATUS
 
-"""Immutable authored input declaration and reference-access recipe."""
-struct CompiledModelInputPlan{TAG,SEL,M,OA,PSA,W,RT<:Tuple}
-    route::TAG
-    slot::Int
-    application_slot::Int
-    application_id::Symbol
-    input::Symbol
-    selector::SEL
-    matcher::M
-    origin::Symbol
-    order_after_application_ids::OA
-    source_var::Symbol
-    process::Union{Nothing,Symbol}
-    application::Union{Nothing,Symbol}
-    potential_source_application_ids::PSA
-    breaks_same_step_cycle::Bool
-    window::W
-    reference_types::Type{RT}
+"""Read-only authored input declaration and reference-access recipe."""
+mutable struct CompiledModelInputPlan{TAG,SEL,M,OA,PSA,W,RT<:Tuple}
+    const route::TAG
+    const slot::Int
+    const application_slot::Int
+    const application_id::Symbol
+    const input::Symbol
+    const selector::SEL
+    const matcher::M
+    const origin::Symbol
+    const order_after_application_ids::OA
+    const source_var::Symbol
+    const process::Union{Nothing,Symbol}
+    const application::Union{Nothing,Symbol}
+    const potential_source_application_ids::PSA
+    const breaks_same_step_cycle::Bool
+    const window::W
+    const reference_types::Type{RT}
 end
 
 @inline function Base.getproperty(plan::CompiledModelInputPlan, name::Symbol)
@@ -819,27 +822,27 @@ struct CompiledScenarioAuthoring{M,S}
 end
 
 """
-Immutable application, dependency-declaration, and timeline metadata shared by
+Read-only application, dependency-declaration, and timeline metadata shared by
 every lifecycle refresh of a compiled scenario.
 """
-struct CompiledScenarioPlan{SA,AP,AI,ATI,IP,IPI,IR,CP,CPI,DOP,CO,MA,AC,AO,OAP,AS,TL}
-    authoring::SA
-    applications::AP
-    applications_by_id::AI
-    application_target_candidates::ATI
-    input_plans::IP
-    input_plans_by_application::IPI
-    input_recipes_by_application::IR
-    call_plans::CP
-    call_plans_by_application::CPI
-    distributed_output_plans::DOP
-    call_owners::CO
-    manual_application_ids::MA
-    application_children::AC
-    application_order::AO
-    ordered_application_plans::OAP
-    application_schedule::AS
-    timeline::TL
+mutable struct CompiledScenarioPlan{SA,AP,AI,ATI,IP,IPI,IR,CP,CPI,DOP,CO,MA,AC,AO,OAP,AS,TL}
+    const authoring::SA
+    const applications::AP
+    const applications_by_id::AI
+    const application_target_candidates::ATI
+    const input_plans::IP
+    const input_plans_by_application::IPI
+    const input_recipes_by_application::IR
+    const call_plans::CP
+    const call_plans_by_application::CPI
+    const distributed_output_plans::DOP
+    const call_owners::CO
+    const manual_application_ids::MA
+    const application_children::AC
+    const application_order::AO
+    const ordered_application_plans::OAP
+    const application_schedule::AS
+    const timeline::TL
 end
 
 
@@ -2349,6 +2352,7 @@ function _refresh_prepared_bindings!(
             previous_temporal_sources_seed=structural.previous_temporal_sources,
             changed_application_ids_seed=structural.changed_application_ids,
             changed_target_ids_seed=structural.changed_target_ids,
+            local_removal=structural.local_removal,
             pure_addition=false, structural_dirty_ids=dirty_object_ids, performance,
         )
         _remove_stale_status_views!(refreshed, structural.changed_target_ids)
@@ -2497,19 +2501,16 @@ function _push_observed_manual_call_binding_index!(
     return index
 end
 
+_single_call_target(binding) =
+    binding.multiplicity != :many && length(binding.callee_application_ids) == 1
+
 function _call_binding_target_matches(
     binding,
     application,
     object_id::ObjectId,
 )
-    return (binding.multiplicity != :many &&
-            length(binding.callee_application_ids) == 1) ||
-           first(
-               _sorted_object_id_position(
-                   application.target_ids,
-                   object_id,
-               ),
-           )
+    return _single_call_target(binding) ||
+           first(_sorted_object_id_position(application.target_ids, object_id))
 end
 
 function _index_observed_manual_call_binding_application_targets!(
@@ -2519,8 +2520,7 @@ function _index_observed_manual_call_binding_application_targets!(
     callee_application_id::Symbol,
     application_target_ids,
 )
-    if binding.multiplicity != :many &&
-       length(binding.callee_application_ids) == 1
+    if _single_call_target(binding)
         for callee_object_id in binding.callee_object_ids
             _push_observed_manual_call_binding_index!(
                 index,
@@ -4522,6 +4522,56 @@ function _retain_structural_input_binding!(binding, retained, objects, dirty,
     return nothing
 end
 
+# A singular Self selector cannot lose a source while its consumer survives.
+# It contributes neither dynamic selector candidates nor shared Many storage.
+_local_binding_plan(plan) =
+    plan.selector isa One && plan.matcher.scope isa Self && isnothing(plan.matcher.relation)
+
+function _can_prune_local_bindings(model, plan, dirty)
+    return plan.distributed_output_plans isa NoCompiledDistributedOutputPlans &&
+           all(id -> !haskey(model.registry.objects, id), dirty) &&
+           all(_local_binding_plan, plan.input_plans) &&
+           all(_local_binding_plan, plan.call_plans)
+end
+
+function _prune_local_binding_rows!(bindings, by_target, removed_targets, dirty::Set{I}) where {I}
+    count = 0
+    for key in removed_targets
+        count += length(pop!(by_target, key, ()))
+    end
+    # Growth appends rows. A recently added organ can often be removed
+    # without reading the whole vector. Keep the order of the surviving rows.
+    removed = Int[]
+    count == 0 && return removed
+    for i in lastindex(bindings):-1:1
+        (getfield(bindings[i], :consumer_id)::I) in dirty || continue
+        push!(removed, i)
+        length(removed) == count && break
+    end
+    reverse!(removed)
+    deleteat!(bindings, removed)
+    return removed
+end
+
+function _prune_local_bindings!(compiled, removed_targets, dirty)
+    _prune_local_binding_rows!(compiled.input_bindings, compiled.input_bindings_by_target,
+        removed_targets, dirty)
+    removed = _prune_local_binding_rows!(compiled.call_bindings, compiled.call_bindings_by_target,
+        removed_targets, dirty)
+    # Every caller of a removed callee was removed with it. Surviving
+    # reverse edges only need their positions shifted after compaction.
+    index = compiled.observed_manual_call_binding_indices_by_callee_target
+    for key in removed_targets
+        delete!(index, key)
+    end
+    if !isempty(removed) && first(removed) <= length(compiled.call_bindings)
+        for positions in values(index), i in eachindex(positions)
+            positions[i] -= searchsortedlast(removed, positions[i])
+        end
+    end
+    return nothing
+end
+
 function _prepare_structural_compiled_delta(
     model::CompositeModel,
     compiled::CompiledCompositeModel,
@@ -4555,10 +4605,19 @@ function _prepare_structural_compiled_delta(
         delete!(applications_by_object, object_id)
     end
 
+    forced_input_binding_keys = _input_binding_key_set(model.registry.objects)
+    forced_call_target_keys = _object_key_set(Tuple{Symbol,I})
+    previous_temporal_sources = _previous_temporal_source_storage(model)
+    if _can_prune_local_bindings(model, compiled.scenario_plan, dirty)
+        _prune_local_bindings!(compiled, removed_target_keys, dirty)
+        _runtime_performance_finish!(performance, :structural_delta_prepare, started_at)
+        return (; compiled, forced_input_binding_keys, forced_call_target_keys,
+            previous_temporal_sources, changed_application_ids,
+            changed_target_ids=removed_target_keys, local_removal=true)
+    end
+
     input_bindings = similar(compiled.input_bindings, 0)
     sizehint!(input_bindings, length(compiled.input_bindings))
-    forced_input_binding_keys = _input_binding_key_set(model.registry.objects)
-    previous_temporal_sources = _previous_temporal_source_storage(model)
     for binding in compiled.input_bindings
         _with_model_input_binding(_retain_structural_input_binding!, compiled.input_bindings,
             binding, input_bindings, model.registry.objects, dirty, forced_input_binding_keys,
@@ -4577,7 +4636,6 @@ function _prepare_structural_compiled_delta(
         end
         push!(call_bindings, binding)
     end
-    forced_call_target_keys = _object_key_set(Tuple{Symbol,I})
     for binding in call_bindings
         _compiled_call_membership_is_observed(binding) || continue
         _sorted_object_ids_intersect_set(binding.callee_object_ids, dirty) ||
@@ -4635,6 +4693,7 @@ function _prepare_structural_compiled_delta(
         previous_temporal_sources=previous_temporal_sources,
         changed_application_ids=changed_application_ids,
         changed_target_ids=removed_target_keys,
+        local_removal=false,
     )
     _runtime_performance_finish!(
         performance,
@@ -4669,7 +4728,7 @@ function _refresh_scene_call_bindings!(
     added_applications,
     added_ids,
     forced_call_target_keys,
-    pure_addition::Bool,
+    reuse_call_index::Bool,
     performance,
 )
     applications = compiled.applications
@@ -4725,7 +4784,7 @@ function _refresh_scene_call_bindings!(
             )
             if isnothing(extension)
                 push!(rebuilt_existing_call_targets, key)
-            elseif pure_addition
+            elseif reuse_call_index
                 _extend_observed_manual_call_binding_callee_target_index!(
                     observed_manual_call_binding_indices_by_callee_target,
                     binding,
@@ -4824,7 +4883,7 @@ function _refresh_scene_call_bindings!(
                     binding,
                     model.revision,
                 )
-                pure_addition &&
+                reuse_call_index &&
                     _index_observed_manual_call_binding_by_callee_target!(
                         observed_manual_call_binding_indices_by_callee_target,
                         call_bindings[binding_index],
@@ -4836,7 +4895,7 @@ function _refresh_scene_call_bindings!(
     end
     append!(call_bindings, new_call_bindings)
     dynamic_call_binding_indices = compiled.dynamic_call_binding_indices
-    if !pure_addition
+    if !reuse_call_index
         observed_manual_call_binding_indices_by_callee_target =
             _index_observed_manual_call_bindings_by_callee_target(
                 call_bindings,
@@ -4852,7 +4911,7 @@ function _refresh_scene_call_bindings!(
             call_bindings[binding_index],
             binding_index,
         )
-        pure_addition &&
+        reuse_call_index &&
             _index_observed_manual_call_binding_by_callee_target!(
                 observed_manual_call_binding_indices_by_callee_target,
                 call_bindings[binding_index],
@@ -5050,6 +5109,7 @@ function _extend_compiled_scene(
     changed_application_ids_seed=Set{Symbol}(),
     changed_target_ids_seed=_object_key_set(Tuple{Symbol,keytype(model.registry.objects)}),
     pure_addition::Bool=true,
+    local_removal::Bool=false,
     structural_dirty_ids=ObjectId[],
     performance=nothing,
 )
@@ -5171,7 +5231,7 @@ function _extend_compiled_scene(
             added_applications,
             added_ids,
             forced_call_target_keys,
-            pure_addition,
+            pure_addition || local_removal,
             performance,
         )
     call_bindings = compiled.call_bindings
@@ -5194,7 +5254,7 @@ function _extend_compiled_scene(
     previous_temporal_sources = copy(previous_temporal_sources_seed)
     processed_many_sources = IdDict{Any,Nothing}()
     previous_shared_many_sources = IdDict{Any,Vector{I}}()
-    rebuild_dynamic_input_index = !pure_addition
+    rebuild_dynamic_input_index = !pure_addition && !local_removal
     # Keep one key schema; the inactive alias is never queried as writer evidence.
     writer_rebind_keys = forced_input_binding_keys
     has_writer_rebinds = false
@@ -10100,15 +10160,13 @@ function _compile_model_call_bindings(
         plans_by_application, keytype(model.registry.objects),
     )
     for partial_application in applications
-        Base.@inline _with_model_application(
-            applications_by_id, partial_application, by_object, plans_by_application,
-        ) do application, application_objects, application_plans
-            id = application.id
-            return Base.@inline _with_metadata_entry(
-                _compile_application_call_bindings!, application_plans, id,
-                bindings, model, id, application.target_ids, application_objects,
-            )
+        id, targets = Base.@inline _with_model_application(applications_by_id, partial_application) do application
+            (application.id, application.target_ids)
         end
+        Base.@inline _with_metadata_entry(
+            _compile_application_call_bindings!, plans_by_application, id,
+            bindings, model, id, targets, by_object,
+        )
     end
     return bindings
 end

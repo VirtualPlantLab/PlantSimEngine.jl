@@ -46,7 +46,7 @@ function _with_growth_object_ids(model, added_id_types)
     return _with_object_id_domain(model, isempty(types) ? nothing : Union{types...})
 end
 
-function _prepare_growing_simulation(model; constants, outputs, object_id_types)
+function _prepare_growing_simulation(model; constants, outputs, object_id_types, executor)
     isnothing(model.binding_cache) && isnothing(model.environment_binding_cache) ||
         throw(ArgumentError("Prepare growth on a fresh CompositeModel before running its simulation."))
     object_id_types isa Tuple || throw(ArgumentError("object_id_types must be a tuple of concrete ID value types."))
@@ -59,7 +59,7 @@ function _prepare_growing_simulation(model; constants, outputs, object_id_types)
     function fresh(; storage...)
         owned_model, owned_constants = deepcopy((model, constants))
         return _prepare_simulation!(_with_growth_object_ids(owned_model, added_id_types);
-            steps=0, constants=owned_constants, outputs, storage...)
+            steps=0, constants=owned_constants, outputs, executor, storage...)
     end
     initial = fresh(; environment_schema=environment)
     schemas = _prospective_execution_schemas(initial)

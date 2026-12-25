@@ -99,7 +99,8 @@ function _prospective_execution_schemas(simulation::Simulation)
         throw(ArgumentError("Cannot assemble recursive hard-call/initializer schemas. " * err.msg))
     end
     schemas = Dict{Symbol,PreparedExecutionBatchSchema}()
-    scratch = RuntimeStorage(simulation.temporal_streams.streams, simulation.model.registry.objects)
+    scratch = RuntimeStorage(simulation.temporal_streams.streams, simulation.model.registry.objects,
+        simulation.temporal_streams.executor)
     for id in order
         application = compiled.applications_by_id[id]
         plans = _application_plans(compiled.scenario_plan.call_plans_by_application, id)

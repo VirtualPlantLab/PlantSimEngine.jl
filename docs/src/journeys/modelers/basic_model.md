@@ -181,6 +181,9 @@ inside the model.
 
 ## Continue with your own model
 
+[Run this model on a GPU](../../guides/modelers/gpu_models.md) to inspect a
+batch of these two plants and reuse the same equation.
+
 - [Port an existing model](@ref): separate a calculation from its original script.
 - [Model repository layout and tests](@ref): organize a package and its checks.
 - [Implement Cross-Object Values](@ref): read another object's result or sum several.

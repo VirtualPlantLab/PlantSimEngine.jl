@@ -11,24 +11,25 @@ Stream values retain the existing dictionary interface. Execution cohorts share
 that lifetime, rather than the model's reusable structural plan, so a fresh run
 cannot replace another simulation's targets or call-context leases.
 """
-struct RuntimeStorage{K,V,D<:AbstractDict{K,V},S<:ExecutionCohortStore,T<:ExecutionTopology} <: AbstractDict{K,V}
+struct RuntimeStorage{K,V,D<:AbstractDict{K,V},S<:ExecutionCohortStore,T<:ExecutionTopology,E} <: AbstractDict{K,V}
     streams::D
     cohorts::S
     topology::T
+    executor::E
 end
 
 const FixedRuntimeStorage = RuntimeStorage{K,V,D,S,T} where {K,V,D,S,T<:FixedExecution}
 RuntimeStorage(streams::AbstractDict, cohorts::ExecutionCohortStore) =
-    RuntimeStorage(streams, cohorts, DynamicExecution())
+    RuntimeStorage(streams, cohorts, DynamicExecution(), nothing)
 RuntimeStorage(streams::AbstractDict) = RuntimeStorage(streams, ExecutionCohortStore())
-RuntimeStorage(streams::AbstractDict, registry::ObjectFamilyStore) =
-    RuntimeStorage(streams, ExecutionCohortStore(registry))
+RuntimeStorage(streams::AbstractDict, registry::ObjectFamilyStore, executor=nothing) =
+    RuntimeStorage(streams, ExecutionCohortStore(registry), DynamicExecution(), executor)
 
 # No new producers can appear once the scene is closed. Keep the existing
 # history objects and cohorts, and narrow just their lookup directory.
 function _fixed_runtime_storage(storage::RuntimeStorage{K}, topology::FixedExecution) where {K}
     histories = unique(typeof(stream) for stream in values(storage))
-    return RuntimeStorage(Dict{K,Union{histories...}}(storage.streams), storage.cohorts, topology)
+    return RuntimeStorage(Dict{K,Union{histories...}}(storage.streams), storage.cohorts, topology, storage.executor)
 end
 
 Base.length(storage::RuntimeStorage) = length(storage.streams)
@@ -48,8 +49,8 @@ Base.get!(default::Union{Function,Type}, storage::RuntimeStorage, key) =
     get!(() -> _runtime_storage_history(storage, default()), storage.streams, key)
 Base.delete!(storage::RuntimeStorage, key) = (delete!(storage.streams, key); storage)
 Base.empty!(storage::RuntimeStorage) = (empty!(storage.streams); storage)
-Base.empty(storage::RuntimeStorage) = RuntimeStorage(empty(storage.streams), typeof(storage.cohorts)(), storage.topology)
-Base.copy(storage::RuntimeStorage) = RuntimeStorage(copy(storage.streams), typeof(storage.cohorts)(), storage.topology)
+Base.empty(storage::RuntimeStorage) = RuntimeStorage(empty(storage.streams), typeof(storage.cohorts)(), storage.topology, storage.executor)
+Base.copy(storage::RuntimeStorage) = RuntimeStorage(copy(storage.streams), typeof(storage.cohorts)(), storage.topology, storage.executor)
 Base.keys(storage::RuntimeStorage) = keys(storage.streams)
 Base.values(storage::RuntimeStorage) = values(storage.streams)
 Base.pairs(storage::RuntimeStorage) = pairs(storage.streams)
@@ -165,6 +166,64 @@ end
 
 _retire_call_cohort_targets!(::Nothing, binding, batches;
     schema=OpenExecutionCohortSchema(), batch_schema=nothing) = nothing
+
+# A nonempty root group has at least one cohort of its own. Every other
+# active owner needs at least one more. Equality rules out inactive families
+# and extra cohorts, without an additional per-caller index.
+function _one_cohort_per_call_owner(store, groups)
+    roots = count(group -> !isempty(group.batches), groups)
+    others = length(store.location_counts) - Int(_owner_location_count(store, nothing) > 0)
+    return length(store.cohorts) == roots + others
+end
+
+_stored_cohort_key(store, cohort::ExecutionCohort{T}) where {T} =
+    _execution_cohort_key(store, cohort.owner, cohort.application_id, T)
+
+# Only ordinary simulations with canonical owners and an open ID domain
+# recover an erased target type here. Prepared registries and arbitrary-owner
+# stores keep the existing key-only retirement path.
+_try_retire_local_call_cohorts!(::ExecutionCohortStore, model, plan, lifecycle, groups) = false
+function _try_retire_local_call_cohorts!(
+    store::ExecutionCohortStore{ObjectId,Union{Nothing,Tuple{Symbol,ObjectId,Symbol,Symbol}},CK,LK},
+    model, plan, lifecycle, groups,
+) where {CK,LK}
+    isempty(lifecycle.added) && isempty(lifecycle.reparented) || return false
+    dirty = lifecycle.structural_dirty_ids
+    !isempty(dirty) && length(dirty) == length(lifecycle.removed) || return false
+    _can_prune_local_bindings(model, plan, dirty) || return false
+    _one_cohort_per_call_owner(store, groups) || return false
+
+    # The unchanged declaration supplies every possible call namespace.
+    # Singular Self calls cannot lose a target on any surviving object.
+    # Stage all keys before detaching anything, including across nested calls.
+    retired = Tuple{LK,CK}[]
+    for snapshot in lifecycle.removed, call in plan.call_plans
+        id = snapshot.id
+        owner = (call.application_id, id, _compiled_call_name(call), _compiled_call_mode(call))
+        n = _owner_location_count(store, owner)
+        iszero(n) && continue  # This call has no live target on the removed object.
+        n == 1 || return false
+        found = false
+        for app in call.potential_callee_application_ids
+            key = _execution_location_key(store, owner, app, id)
+            location = get(store.locations, key, nothing)
+            isnothing(location) && continue
+            cohort = location.cohort
+            family = _stored_cohort_key(store, cohort)
+            get(store.cohorts, family, nothing) === cohort || return false
+            push!(retired, (key, family))
+            found = true
+            break
+        end
+        found || return false
+    end
+    for (key, family) in retired
+        delete!(store.locations, key)
+        _adjust_location_count!(store.location_counts, _execution_key_owner(key), -1)
+        delete!(store.cohorts, family)
+    end
+    return true
+end
 
 # A retired caller cannot materialize its calls again to release their targets.
 # Detach its namespaces from the simulation without touching target payloads or streams.

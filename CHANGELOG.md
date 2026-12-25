@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Opt in to [batch execution](docs/src/guides/modelers/batch_execution.md)
+  with `run!(scene; executor=PlantSimEngine.CPU())`, `PlantSimEngine.GPU()` or
+  `PlantSimEngine.Auto()`. Models can supply collective methods for scheduled
+  applications and manual `Many` calls. The default remains scalar.
+  The [mixed scene](examples/batch_processing) includes an optional Metal example.
+- `Compilation.prepare` accepts the same `executor` choices for fixed and
+  growing simulations. Fixed `Many` calls can share a weather sample and
+  read live rows directly while keeping publication under the caller's control.
+- Fixed simulations can inline nested calls that evaluate a trial environment.
+  Their context checks and output publication rules stay unchanged.
+
 ## v0.16.0
 
 You can now turn a `CompositeModel` into a standalone executable with JuliaC.

@@ -1172,6 +1172,8 @@ mutable struct ExecutionBatchContextState
     # state. Hard-call batches deliberately bypass this synchronization cache.
     compiled::Any
     environment_bindings::Any
+    workspace::Any
+    local_trials::Any
 end
 
 struct CompiledExecutionBatch{A,T<:AbstractVector,MP,OP} <: AbstractExecutionBatch
@@ -1192,7 +1194,7 @@ CompiledExecutionBatch(
     targets,
     environment_provider,
     output_publication,
-    ExecutionBatchContextState(nothing, nothing),
+    ExecutionBatchContextState(nothing, nothing, nothing, nothing),
 )
 
 mutable struct CompiledApplicationExecutionGroup{A,B,M<:ExecutionCohortMembership}
@@ -1474,6 +1476,8 @@ mutable struct Simulation{S,CS,EB,EP,OR,TS,DT,R,C,P}
     performance::P
 end
 
+include("batch_execution.jl")
+include("gpu_backends.jl")
 include("execution_batch_schemas.jl")
 include("execution_extension_intents.jl")
 
@@ -3073,10 +3077,12 @@ function _synchronize_model_execution_batch_contexts!(
     # complete slow path.
     state.compiled = compiled
     state.environment_bindings = environment_bindings
+    # Cache lifetimes follow target deltas in _refresh_model_execution_group!,
+    # independently of the scene-wide compiled and environment owners.
     return nothing
 end
 
-@inline function _run_model_execution_target!(
+@inline function _prepare_scheduled_target!(
     compiled::CompiledCompositeModel,
     env_bindings::CompiledEnvironmentBindings,
     application::CompiledModelApplication,
@@ -3086,7 +3092,6 @@ end
     temporal_streams,
     output_retention,
     sampled_environment,
-    publish_outputs::Bool,
     performance::Union{Nothing,RuntimePerformanceCounters}=nothing,
 )
     started_at = _runtime_performance_start(performance)
@@ -3131,6 +3136,25 @@ end
             _NO_ENVIRONMENT_OVERRIDE,
         )
     end
+    return status, environment_value, context
+end
+
+@inline function _run_model_execution_target!(
+    compiled::CompiledCompositeModel,
+    env_bindings::CompiledEnvironmentBindings,
+    application::CompiledModelApplication,
+    target::CompiledExecutionTarget,
+    time::Real,
+    constants,
+    temporal_streams,
+    output_retention,
+    sampled_environment,
+    publish_outputs::Bool,
+    performance::Union{Nothing,RuntimePerformanceCounters}=nothing,
+)
+    status, environment_value, context = _prepare_scheduled_target!(
+        compiled, env_bindings, application, target, time, constants,
+        temporal_streams, output_retention, sampled_environment, performance)
     started_at = _runtime_performance_start(performance)
     run!(target.model, status, environment_value, constants, context)
     _runtime_performance_finish!(performance, :scientific_kernel_execution, started_at)
@@ -3189,6 +3213,24 @@ end
     performance::Union{Nothing,RuntimePerformanceCounters}=nothing,
 )
     batch_time = float(time)
+    shared_environment = _prepare_batch_environment_and_contexts!(
+        batch, compiled, env_bindings, time, constants, temporal_streams, output_retention, performance)
+    return _run_model_execution_batch_targets!(
+        batch,
+        compiled,
+        env_bindings,
+        batch_time,
+        constants,
+        temporal_streams,
+        output_retention,
+        shared_environment,
+        performance,
+    )
+end
+
+@inline function _prepare_batch_environment_and_contexts!(
+    batch, compiled, env_bindings, time, constants, temporal_streams, output_retention, performance,
+)
     started_at = _runtime_performance_start(performance)
     shared_environment = _model_execution_batch_environment(
         batch.environment_provider,
@@ -3203,20 +3245,10 @@ end
         env_bindings,
         temporal_streams,
         output_retention,
-        batch_time,
+        float(time),
         constants,
     )
-    return _run_model_execution_batch_targets!(
-        batch,
-        compiled,
-        env_bindings,
-        batch_time,
-        constants,
-        temporal_streams,
-        output_retention,
-        shared_environment,
-        performance,
-    )
+    return shared_environment
 end
 
 # Weather sampling may return different row schemas. Cross that dispatch
@@ -3232,6 +3264,11 @@ end
     shared_environment,
     performance::Union{Nothing,RuntimePerformanceCounters},
 )
+    executor = _batch_executor(temporal_streams, batch)
+    if !isnothing(executor)
+        return _execute_scheduled_batch!(executor, batch, compiled, env_bindings, time,
+            constants, temporal_streams, output_retention, shared_environment, performance)
+    end
     publish_outputs = batch.output_publication.enabled
     for target in batch.targets
         _run_model_execution_target!(
@@ -3879,9 +3916,13 @@ end
 
 # Preserve the binding's ID domain even when all selected values happen to
 # belong to one family, or when an application has no matching target.
-function _call_target_ids_for_application(binding, application)
-    return filter(binding.callee_object_ids) do id
-        _call_binding_target_matches(binding, application, id)
+_call_target_ids_for_application(binding, application) =
+    _call_target_ids_for_application(binding.callee_object_ids, _single_call_target(binding), application)
+
+function _call_target_ids_for_application(ids, single::Bool, application)
+    single && return copy(ids)
+    return filter(ids) do id
+        first(_sorted_object_id_position(application.target_ids, id))
     end
 end
 
@@ -3895,10 +3936,14 @@ function _compiled_call_execution_batches(
     owner = _execution_call_owner(binding)
     admission = _call_cohort_admission(batch_schema,cohort_schema)
     batches = _execution_batch_buffer(batch_schema)
+    # Capture only the membership, not the typed caller plan. Otherwise each
+    # call site compiles a separate batch builder for every possible callee.
+    ids = binding.callee_object_ids
+    single = _single_call_target(binding)
     for application_id in binding.callee_application_ids
         _with_call_batch_application(compiled, application_id, batch_schema) do application
             application_schema = _call_batch_schema_for_application(batch_schema,application)
-            current_ids = _call_target_ids_for_application(binding, application)
+            current_ids = _call_target_ids_for_application(ids, single, application)
             refreshed = Base.@inline refresh_cohort_membership!(cohorts, application.id,
                 current_ids, nothing, nothing, owner, admission) do object_id, previous_target
                 _compiled_model_execution_target_from_previous(previous_target,
@@ -4640,6 +4685,14 @@ function _refresh_model_execution_group!(
         output_retention, previous_group;
         batch_schema=_execution_group_batch_schema(previous_group),
     )
+    if !isnothing(previous_group) && _uses_batch_caches(temporal_streams)
+        schema = _execution_group_batch_schema(previous_group)
+        for raw_batch in assembled.batches
+            _with_execution_batch(schema, raw_batch) do batch
+                _mark_batch_changes!(batch.context_state, changed_object_ids)
+            end
+        end
+    end
     reused_group = !isnothing(previous_group) &&
                    previous_group.application === application &&
                    _same_execution_members(previous_group.batches, assembled.batches)
@@ -5069,6 +5122,42 @@ function _same_model_output_retention(
            previous.dependency_horizons == current.dependency_horizons &&
            previous.retained_outputs_by_application ==
            current.retained_outputs_by_application
+end
+
+# The first organ of a scale can activate a previously empty producer and
+# its first temporal dependency together. Existing targets have no bindings
+# to replace if every new stream belongs to one of these newborns.
+function _retention_changes_only_new_targets(
+    previous::OutputRetentionPlan,
+    current::OutputRetentionPlan,
+    compiled::CompiledCompositeModel,
+    additions,
+)
+    (previous.retain_all || current.retain_all) && return false
+    previous.requested_outputs == current.requested_outputs || return false
+    length(current.temporal_dependencies) > length(previous.temporal_dependencies) || return false
+    for (key, horizon) in previous.dependency_horizons
+        get(current.dependency_horizons, key, nothing) == horizon || return false
+    end
+    objects = compiled.model.registry.objects
+    added_ids = _union_lifecycle_object_ids!(Set{keytype(objects)}(), objects,
+        (snapshot.id for snapshot in additions))
+    changed = compiled.changed_execution_target_ids
+    for key in current.temporal_dependencies
+        key in previous.temporal_dependencies && continue
+        application_id, variable = key
+        covered = _compiled_application_by_id(compiled, application_id) do application
+            # Distributed outputs may also write to pre-existing destinations.
+            variable in _model_output_names(application) || return false
+            0 < length(application.target_ids) <= length(added_ids) || return false
+            for id in application.target_ids
+                id in added_ids && (application.id, id) in changed || return false
+            end
+            return true
+        end
+        covered || return false
+    end
+    return true
 end
 
 _retention_destination_ids(::NoCompiledDistributedOutputs) = nothing
@@ -6890,6 +6979,11 @@ end
         _run_owned_call_kernel!(
             target, environment_value, context::DefaultContext, frame,
         )
+    elseif context isa RunContext{<:Any,<:Any,<:Any,<:Any,<:Any,<:FixedRuntimeStorage}
+        # In a closed scene the trial environment fixes the descendant tuple
+        # type. Let the compiler pass the sampled row directly into run! while
+        # retaining the execution boundary for open, potentially stale views.
+        Base.@inline _run_owned_call_kernel!(target, environment_value, context, frame)
     else
         _run_owned_call_kernel!(
             target, environment_value, context, frame,
@@ -7006,7 +7100,7 @@ end
     return target
 end
 
-@inline function _run_compiled_call_target!(
+@inline function _prepare_call_batch_row!(
     targets::CallTargets,
     application::CompiledModelApplication,
     target::CompiledExecutionTarget,
@@ -7014,6 +7108,7 @@ end
     sampled_environment,
     environment,
     frame,
+    acquired::Bool=true,
 )
     cache = target.call_context_cache
     _record_call_execution!(cache, frame)
@@ -7034,30 +7129,45 @@ end
         environment,
     ) : sampled_environment
     publication_allowed = publish && targets.publication_allowed
+    # The compiled bulk target already owns this typed default context.
+    # Preserve its original preparation path, with the same lease as the
+    # transient cache; materialized views still check captured metadata.
+    context = if acquired && target.context isa RunContext &&
+                 typeof(target.context.environment) === typeof(environment)
+        _prepare_model_execution_context!(
+            target.context, targets.compiled, targets.environment_bindings,
+            application, target.object_id, target.bound_inputs, target.output_targets,
+            target.call_bindings,
+            targets.temporal_streams, targets.output_retention, targets.time,
+            targets.constants, publication_allowed, environment,
+        )
+    else
+        _prepare_cached_call_context!(
+            cache, acquired, targets.compiled, targets.environment_bindings,
+            application, target.object_id, target.bound_inputs, target.output_targets,
+            target.call_bindings,
+            targets.temporal_streams, targets.output_retention, targets.time,
+            targets.constants, publication_allowed, environment,
+        )
+    end
+    return environment_value, context
+end
+
+@inline function _run_compiled_call_target!(
+    targets::CallTargets,
+    application::CompiledModelApplication,
+    target::CompiledExecutionTarget,
+    publish::Bool,
+    sampled_environment,
+    environment,
+    frame,
+)
+    cache = target.call_context_cache
     acquired = !cache.in_use
     acquired && (cache.in_use = true)
     try
-        # The compiled bulk target already owns this typed default context.
-        # Preserve its original preparation path, with the same lease as the
-        # transient cache; materialized views still check captured metadata.
-        context = if acquired && target.context isa RunContext &&
-                     typeof(target.context.environment) === typeof(environment)
-            _prepare_model_execution_context!(
-                target.context, targets.compiled, targets.environment_bindings,
-                application, target.object_id, target.bound_inputs, target.output_targets,
-                target.call_bindings,
-                targets.temporal_streams, targets.output_retention, targets.time,
-                targets.constants, publication_allowed, environment,
-            )
-        else
-            _prepare_cached_call_context!(
-                cache, acquired, targets.compiled, targets.environment_bindings,
-                application, target.object_id, target.bound_inputs, target.output_targets,
-                target.call_bindings,
-                targets.temporal_streams, targets.output_retention, targets.time,
-                targets.constants, publication_allowed, environment,
-            )
-        end
+        environment_value, context = _prepare_call_batch_row!(
+            targets, application, target, publish, sampled_environment, environment, frame, acquired)
         _run_cached_call_kernel!(target, environment_value, context, frame)
     finally
         acquired && (cache.in_use = false)
@@ -7073,6 +7183,12 @@ end
     environment,
     frame,
 )
+    if targets.binding.multiplicity === :many
+        executor = _batch_executor(targets.temporal_streams, batch)
+        if !isnothing(executor) && !any(t -> t.call_context_cache.in_use, batch.targets)
+            return _execute_call_batch!(executor, targets, batch, publish, sampled_environment, environment, frame)
+        end
+    end
     for target in batch.targets
         _run_compiled_call_target!(
             targets,
@@ -7460,6 +7576,30 @@ end
     return nothing
 end
 
+# Lifecycle sets also hold removed objects. Recover the prepared ID type
+# before the membership test without requiring a live object or target.
+function _structural_delta_covers_environment(index, delta)
+    structural = delta.structural_dirty_ids
+    environment = delta.environment_dirty_ids
+    length(environment) > length(structural) && return false
+    for raw_id in environment
+        _index_object_id(index, raw_id) in structural || return false
+    end
+    return true
+end
+
+function _include_environment_targets!(applications, targets, compiled, dirty_ids)
+    for dirty_id in dirty_ids
+        object_id = _index_object_id(compiled.applications_by_object, dirty_id)
+        memberships = _application_membership_slots(compiled, object_id)
+        for name in _application_membership_names(memberships)
+            push!(applications, name)
+            push!(targets, (name, object_id))
+        end
+    end
+    return applications
+end
+
 function _refresh_simulation_runtime!(simulation::Simulation)
     model = simulation.model
     unobserved_compiled_owner = simulation.compiled !== getfield(model, :binding_cache)
@@ -7499,8 +7639,13 @@ function _refresh_simulation_runtime!(simulation::Simulation)
             performance=simulation.performance,
         )
         if unobserved_compiled_owner || lifecycle.structural_kind in (:structural, :full)
-            _retire_orphaned_call_cohorts!(simulation.temporal_streams.cohorts,
-                simulation.compiled.call_bindings_by_target, lifecycle.removed)
+            store = simulation.temporal_streams.cohorts
+            if unobserved_compiled_owner || lifecycle.structural_kind === :full ||
+               !_try_retire_local_call_cohorts!(store, model, simulation.compiled.scenario_plan,
+                   lifecycle, simulation.execution_plan.groups)
+                _retire_orphaned_call_cohorts!(store,
+                    simulation.compiled.call_bindings_by_target, lifecycle.removed)
+            end
         end
         # A previously published owner can change membership beyond the
         # pending lifecycle delta, including at the same topology revision.
@@ -7576,6 +7721,7 @@ function _refresh_simulation_runtime!(simulation::Simulation)
             simulation.output_retention,
             simulation.compiled,
         )
+        retention_delta_covered = output_retention_reused
         if !output_retention_reused
             started_at = _runtime_performance_start(simulation.performance)
             refreshed_output_retention = compile_model_output_retention(
@@ -7597,6 +7743,11 @@ function _refresh_simulation_runtime!(simulation::Simulation)
                 simulation.output_retention,
                 refreshed_output_retention,
             )
+            retention_delta_covered = output_retention_reused ||
+                (pure_object_addition && _retention_changes_only_new_targets(
+                    simulation.output_retention, refreshed_output_retention,
+                    simulation.compiled, lifecycle.added,
+                ))
             output_retention_reused ||
                 (simulation.output_retention = refreshed_output_retention)
         end
@@ -7611,7 +7762,7 @@ function _refresh_simulation_runtime!(simulation::Simulation)
             simulation.compiled,
             simulation.output_retention,
             0,
-            output_retention_reused && !unobserved_compiled_owner ?
+            retention_delta_covered && !unobserved_compiled_owner ?
             simulation.compiled.changed_execution_target_ids : nothing,
         )
         started_at = _runtime_performance_start(simulation.performance)
@@ -7620,11 +7771,20 @@ function _refresh_simulation_runtime!(simulation::Simulation)
         _refresh_simulation_environment_bindings!(
             simulation, environment_owner, previous_environment_bindings, started_at,
         )
-        changed_execution_application_ids = !unobserved_compiled_owner &&
-                                            output_retention_reused && environment_delta_covers_runtime ?
-                                            simulation.compiled.changed_execution_application_ids :
-                                            nothing
-        _refresh_simulation_execution_plan!(simulation, changed_execution_application_ids)
+        compiled = simulation.compiled
+        if unobserved_compiled_owner || !retention_delta_covered ||
+           !environment_delta_covers_runtime || lifecycle.full_environment
+            _refresh_simulation_execution_plan!(simulation, nothing)
+        elseif _structural_delta_covers_environment(compiled.applications_by_object, lifecycle)
+            _refresh_simulation_execution_plan!(simulation, compiled.changed_execution_application_ids)
+        else
+            # A move and an unrelated addition can share a barrier. Include
+            # the moved targets even if their structural bindings survived.
+            applications = copy(compiled.changed_execution_application_ids)
+            targets = copy(compiled.changed_execution_target_ids)
+            _include_environment_targets!(applications, targets, compiled, lifecycle.environment_dirty_ids)
+            _refresh_simulation_execution_plan!(simulation, applications, targets)
+        end
     elseif environment_bindings_dirty(model) ||
            simulation.environment_bindings !== getfield(model, :environment_binding_cache) ||
            simulation.environment_bindings.environment_revision !=
@@ -7646,16 +7806,8 @@ function _refresh_simulation_runtime!(simulation::Simulation)
         changed_environment_application_ids = if isnothing(dirty_environment_object_ids)
             nothing
         else
-            application_ids = Set{Symbol}()
-            for dirty_object_id in dirty_environment_object_ids
-                object_id = _index_object_id(simulation.compiled.applications_by_object, dirty_object_id)
-                memberships = _application_membership_slots(simulation.compiled, object_id)
-                for name in _application_membership_names(memberships)
-                    push!(application_ids, name)
-                    push!(changed_environment_target_ids, (name, object_id))
-                end
-            end
-            application_ids
+            _include_environment_targets!(Set{Symbol}(), changed_environment_target_ids,
+                simulation.compiled, dirty_environment_object_ids)
         end
         previous_environment_bindings = isnothing(simulation.performance) ?
                                         nothing :
@@ -7794,11 +7946,26 @@ function _run_model_execution_step!(simulation::Simulation, step::Integer)
     )
     completed_applications = nothing
     completed_schedule_entry = 0
-    for entry_index in due_entry_indices
-        schedule_entry = schedule_plan.entries[entry_index]
-        _with_metadata_entry(_run_model_execution_group!,
-            simulation.execution_plan.groups_by_application_slot, schedule_entry.application_slot,
-            simulation, simulation.performance) || continue
+    position = firstindex(due_entry_indices)
+    scan_from = position
+    executor = simulation.temporal_streams.executor
+    while position <= lastindex(due_entry_indices)
+        pooled = false
+        if !isnothing(executor) && position >= scan_from
+            pooled, through = _run_scheduled_pool!(executor,
+                simulation, schedule_plan, due_entry_indices, position)
+            # A suffix of an undersized run cannot meet Auto's threshold either.
+            scan_from = through + 1
+            pooled && (position = through)
+        end
+        entry_index = due_entry_indices[position]
+        position += 1
+        if !pooled
+            schedule_entry = schedule_plan.entries[entry_index]
+            _with_metadata_entry(_run_model_execution_group!,
+                simulation.execution_plan.groups_by_application_slot, schedule_entry.application_slot,
+                simulation, simulation.performance) || continue
+        end
 
         if simulation.execution_plan.topology isa FixedExecution
             _refresh_timeline!(simulation, simulation.execution_plan.topology)
@@ -7830,6 +7997,7 @@ function _run_model_execution_step!(simulation::Simulation, step::Integer)
         end
         lifecycle = _pending_output_request_lifecycle_delta(simulation.model)
         _refresh_simulation_runtime!(simulation)
+        scan_from = position
         _refresh_output_request_targets!(
             simulation,
             lifecycle,
@@ -7878,12 +8046,15 @@ function _simulation_step_range(simulation::Simulation, steps::Integer)
 end
 
 function _continue_scene!(simulation::Simulation, steps::Integer)
+    executor = simulation.temporal_streams.executor
+    before = _gpu_batch_count(executor)
     for step in _simulation_step_range(simulation, steps)
         _refresh_timeline!(simulation, simulation.execution_plan.topology)
         _run_model_execution_step!(simulation, step)
         simulation.current_step = step
     end
     _refresh_timeline!(simulation, simulation.execution_plan.topology)
+    _check_gpu_execution(executor, before, steps)
     return simulation
 end
 
@@ -8294,7 +8465,7 @@ function _refresh_output_request_targets!(simulation::Simulation, lifecycle=noth
 end
 
 """
-    run!(model; steps=1, constants=Constants(), outputs=:none, performance=false)
+    run!(model; steps=1, constants=Constants(), outputs=:none, performance=false, executor=nothing)
 
 Run a fresh simulation timeline while mutating object status in `model`.
 Choose `outputs=:none`, `outputs=:all`, one [`OutputRequest`](@ref), or a
@@ -8302,6 +8473,11 @@ vector of requests. Use [`continue!`](@ref) on the returned
 [`Simulation`](@ref) to advance without resetting time. Set
 `performance=true` to record coarse compiler/runtime timing and work counters
 for diagnostics and performance regression tests.
+
+By default, call the ordinary scalar kernel for each object. Pass
+`executor=PlantSimEngine.CPU()`, `PlantSimEngine.GPU()` or `PlantSimEngine.Auto()`
+to opt in to [`run_batch!`](@ref) methods on supported scheduled and `Many` call
+targets. The choice persists across `continue!` and `step!`.
 """
 function run!(
     model::CompositeModel;
@@ -8309,8 +8485,10 @@ function run!(
     constants=PlantMeteo.Constants(),
     outputs=:none,
     performance::Bool=false,
+    executor::Union{Nothing,BatchExecutor}=nothing,
 )
-    simulation = _prepare_simulation!(model; steps, constants, outputs, performance)
+    resolved = _resolve_batch_executor(executor)
+    simulation = _prepare_simulation!(model; steps, constants, outputs, performance, executor=resolved)
     return _continue_scene!(simulation, steps)
 end
 
@@ -8320,6 +8498,7 @@ function _prepare_simulation!(
     constants,
     outputs,
     performance::Bool=false,
+    executor::Union{Nothing,BatchExecutor}=nothing,
     environment_schema=_environment_schema(getfield(model, :environment_binding_cache)),
     input_binding_storage=nothing,
     status_view_schema=nothing,
@@ -8430,7 +8609,8 @@ function _prepare_simulation!(
         started_at,
     )
     # The simulation owns its history directory; ordinary execution keeps Any.
-    temporal_streams = RuntimeStorage(Dict{Tuple{Symbol,ObjectId,Symbol},H}(), model.registry.objects)
+    temporal_streams = RuntimeStorage(Dict{Tuple{Symbol,ObjectId,Symbol},H}(), model.registry.objects,
+        _track_batch_executor(executor))
     _initialize_model_output_streams!(
         temporal_streams,
         compiled,

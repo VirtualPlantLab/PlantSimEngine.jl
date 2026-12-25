@@ -279,6 +279,18 @@ alternatives and check whether their inputs require different connections.
   models run on many organs.
   [Read about the design and performance of PlantSimEngine](introduction/why_plantsimengine.md).
 
+## Run leaf models on the GPU
+
+In a mixed canopy, four cacao leaves can share a GPU calculation even when
+the two trees have different photosynthetic capacities. The shade tree uses
+its own model on the CPU. PlantSimEngine then uses all five results to
+calculate carbon uptake on the CPU.
+
+[Try the mixed CPU and GPU example](guides/modelers/batch_execution.md)
+with your usual `CompositeModel`. Import the driver for your GPU and use
+`PlantSimEngine.GPU()` to accelerate models that provide a device method.
+The CPU installation needs no GPU packages.
+
 ## Compile and share your simulation
 
 Explore a model interactively in Julia, then use the same equations to build

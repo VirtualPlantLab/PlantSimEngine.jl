@@ -41,6 +41,28 @@ explains the functions and their requirements in detail.
 
 ## Execution, lifecycle, and outputs
 
+Use the qualified names `PlantSimEngine.CPU`, `PlantSimEngine.GPU` and
+`PlantSimEngine.Auto` for [batch execution](../guides/modelers/batch_execution.md).
+`PlantSimEngine.available_devices()` reports the CPU and loaded, functional GPU backends.
+Use `PlantSimEngine.gpu_device_key` to identify a backend's current device
+and `PlantSimEngine.gpu_vector` to allocate its buffers.
+Model packages can extend `PlantSimEngine.run_batch!` and
+`PlantSimEngine.batch_available` on a `PlantSimEngine.ModelBatch`.
+Return `PlantSimEngine.BatchUnavailable()` to decline during read-only preparation.
+Use `PlantSimEngine.batch_key` to opt into sharing a batch across applications.
+`PlantSimEngine.batch_workspace!` provides reusable scratch buffers for a scheduled batch.
+Its optional `update` callback receives the previous workspace and a row mapping after growth or removal.
+`PlantSimEngine.run_kernel_batch!` builds and executes the bound tree of
+local unpublished calls. [Run your model on a GPU](../guides/modelers/gpu_models.md)
+shows how to reuse a scalar equation. Inspect a tree with `PlantSimEngine.kernel_tree`.
+The experimental `PlantSimEngine.KernelModel`, `PlantSimEngine.kernel_step` and
+`PlantSimEngine.run_kernel!` reuse scalar model methods on independent rows.
+Use `PlantSimEngine.kernel_step!` for private storage in a custom kernel.
+Inspect a local call with `PlantSimEngine.local_trial` and record its
+execution with `PlantSimEngine.record_trial!`. To reuse a chain of local
+calls across steps, use `PlantSimEngine.local_trials` and
+`PlantSimEngine.record_trials!` inside the batch method.
+
 - Running and advancing a simulation: `run!`, `continue!`, `step!`, `Simulation`, `current_step`,
   `runtime_model`, `final_state`.
 - Output selection and collection: `OutputRequest`, `outputs`,
