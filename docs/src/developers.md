@@ -102,8 +102,10 @@ a first run has allowed Julia to compile the code.
 
 The repository uses these GitHub Actions workflows.
 
-- `CI.yml` runs the test matrix, coverage checks, documentation build and
-  graph editor tests.
+- `CI.yml` runs the full test suite with coverage on Linux, macOS and Windows
+  using the latest stable Julia release. A separate Linux job checks simulation
+  startup, resuming a simulation and daily weather inputs on Julia 1.10, the
+  minimum supported version. CI also builds the docs and tests the graph editor.
   To test the [standalone executables](guides/compile_scenario.md), run **CI**
   manually on the target branch with `juliac_safe` enabled. This separate run
   builds and tests fixed and growing scenarios on Linux with JuliaC

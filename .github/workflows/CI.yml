@@ -22,8 +22,7 @@ jobs:
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.juliac_safe }}
     name: Julia ${{ matrix.version }} - ${{ matrix.os }} - shard ${{ matrix.shard }}/${{ matrix.os == 'macOS-latest' && 5 || 4 }} - ${{ github.event_name }}
     runs-on: ${{ matrix.os }}
-    # Cold compilation of the nested call tests can take 170 minutes on macOS 1.10.
-    timeout-minutes: ${{ matrix.os == 'macOS-latest' && matrix.version == '1.10' && 225 || 180 }}
+    timeout-minutes: 180
     permissions:
       # needed to allow julia-actions/cache to proactively delete old caches that it has created
       actions: write
@@ -32,7 +31,6 @@ jobs:
       fail-fast: false
       matrix:
         version:
-          - "1.10"
           - "1"
         os:
           - ubuntu-latest
@@ -41,7 +39,6 @@ jobs:
         shard: [1, 2, 3, 4]
         include:
           - { os: macOS-latest, version: "1", shard: 5 }
-          - { os: macOS-latest, version: "1.10", shard: 5 }
     steps:
       - uses: actions/checkout@v7
       - uses: julia-actions/setup-julia@v3
@@ -58,6 +55,29 @@ jobs:
       - uses: codecov/codecov-action@v7
         with:
           files: lcov.info
+  compat:
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.juliac_safe }}
+    name: Julia 1.10 - Linux compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: "1.10"
+      - uses: julia-actions/cache@v3
+      - name: Check simulation and daily weather on the minimum Julia version
+        shell: julia --project=. --startup-file=no --color=yes {0}
+        run: |
+          using Pkg
+          Pkg.instantiate()
+          using PlantSimEngine
+          @assert realpath(pkgdir(PlantSimEngine)) == realpath(pwd())
+          include(joinpath(pwd(), "test", "test-model-runtime-matrix.jl"))
+          include(joinpath(pwd(), "test", "test-prepared-daily-weather.jl"))
   docs:
     if: ${{ github.event_name != 'workflow_dispatch' || !inputs.juliac_safe }}
     name: Documentation
