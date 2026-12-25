@@ -8517,7 +8517,7 @@ function _prepare_simulation!(
     compiled = model.binding_cache
     if !isnothing(prepared) || !isnothing(compiled)
         previous = isnothing(prepared) ? compiled.scenario_plan : prepared.plan
-        backend = environment_backend(model.environment)
+        backend = environment_backend(_execution_environment(model))
         timeline = _timeline_context(backend)
         cadence_changed = previous.timeline.base_step_seconds != timeline.base_step_seconds
         if cadence_changed || (model.environment_bindings_dirty && model.lifecycle_delta.full_environment)
@@ -8670,7 +8670,7 @@ function _prepare_simulation!(
         execution_plan,
         output_retention,
         temporal_streams,
-        _model_output_datetimes(environment_backend(model.environment), env_bindings),
+        _model_output_datetimes(environment_backend(_execution_environment(model)), env_bindings),
         compiled_output_requests,
         model_revision(model),
         model.runtime_revision,

@@ -81,6 +81,9 @@ calls across steps, use `PlantSimEngine.local_trials` and
   with `call_targets(evaluation)`.
 - Setting initial values when an object is created: `Initializer`, `run_initializer!`.
 
+Use [`PlantSimEngine.prepare_daily_weather`](../journeys/users/environments.md#Reuse-a-daily-weather-layout)
+to prepare declared weather fields before constructing a scene.
+
 ## Compilation namespace
 
 - Preparing a fixed or growing scenario for native compilation: `Compilation.prepare`.

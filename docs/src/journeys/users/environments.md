@@ -104,6 +104,46 @@ to read this weather. The example supplies only `duration` and the two weather
 variables. If either weather variable is missing,
 `validate_environment_inputs` reports it before you run the simulation.
 
+## Reuse a daily weather layout
+
+When you run the same models with data from several stations, a new column
+or a different column order can make Julia compile another simulation.
+If each model declares all its weather inputs, you can prepare those columns
+once before building the scene. The reader below only needs `T`.
+
+```@example daily_weather
+using Dates, PlantSimEngine, PlantSimEngine.Examples
+
+applications = (
+    ModelSpec(ToyEnvironmentReaderModel(); name=:air, on=One(id=:leaf)),
+)
+weather = [
+    (date=Date(2025, 6, i), duration=Day(1), station=:orchard, T=20.0 + i)
+    for i in 1:3
+]
+daily = PlantSimEngine.prepare_daily_weather(weather, applications)
+scene = CompositeModel(
+    Object(:leaf; scale=:Leaf);
+    applications, environment=daily,
+)
+simulation = run!(scene; steps=length(weather), outputs=:none)
+@assert simulation.model.environment === weather
+final_state(simulation).temperature_seen
+```
+
+The last temperature is 23 °C. The simulation reads a snapshot containing
+`date`, `duration` and `T`. You can still inspect `station` in the original
+series. A second station can supply more columns or use another order without
+changing the simulation type. Changing the type of `T` can still require
+compilation.
+
+Use a PlantMeteo `Weather` or a vector of named tuples with a common concrete
+type. Include the applications for future organs. Prepare again if you change
+the data or the applications. Use the original weather directly for models
+that inspect a row's parent, read undeclared values or rely on updates during
+a run. The helper leaves the input unchanged for custom sampling windows,
+explicit time steps, source mappings and missing required values.
+
 ## Give each canopy its own light
 
 When weather or light varies across space, an **environment backend** supplies
