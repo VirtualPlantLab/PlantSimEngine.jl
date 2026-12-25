@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## v0.16.1
+
+- Use `PlantSimEngine.prepare_daily_weather(source, applications)` with
+  fixed daily inputs and fully declared weather reads to share compiled
+  code across compatible weather layouts. Rebuild the prepared input
+  after changing the weather or applications.
 
 - Reduce the cost of nested `run_call!` trials with environment overrides.
   Growing simulations reuse the prepared descendant types when they still
