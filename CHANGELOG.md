@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Reduce repeated validation in nested `run_call!` on fixed topologies.
+  Check shared streams, output retention and constants on the parent context
+  while verifying the binding, owners and membership of each child call.
+  Simulations that support growth retain the full preparation checks.
+
 ## v0.16.1
 
 - Use `PlantSimEngine.prepare_daily_weather(source, applications)` with

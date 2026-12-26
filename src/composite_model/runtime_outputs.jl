@@ -771,6 +771,23 @@ end
            prepared.membership_generation == _compiled_call_membership_generation(targets.binding)
 end
 
+# Fixed batches prepare the descendants with the parent's streams, retention
+# and constants. _call_context_is_current already checks those on the parent,
+# as well as each binding's identity. Check the original preparation owners
+# too, since an in-place rebind can update the parent before its children.
+# The environment revision and applications are constant on that owner.
+@inline function _call_targets_preparation_is_current(
+    targets::CallTargets, compiled, environment_bindings, ::FixedRuntimeStorage,
+    output_retention, constants,
+)
+    prepared = targets.preparation
+    return prepared.compiled === compiled &&
+           prepared.environment_bindings === environment_bindings &&
+           prepared.model_revision == compiled.revision &&
+           prepared.membership_reference === getfield(targets.binding, :membership_generation) &&
+           prepared.membership_generation == _compiled_call_membership_generation(targets.binding)
+end
+
 @inline _call_context_preparation_is_current(::Tuple{}, args...) = true
 
 @inline function _call_context_preparation_is_current(

@@ -194,6 +194,60 @@ end
     @test getproperty.(retained(simulation, :cache_leaf, :cache_leaf_a), :value) == [22, 24]
 end
 
+@testset "fixed calls validate descendant owners and membership before reuse" begin
+    scene = cache_scene(Float64; individual=true)
+    simulation = PSE.Compilation.prepare(scene.model; outputs=:all)
+    owner = only(a for a in simulation.model.applications if a.name === :cache_owner).model
+    step!(simulation)
+    middle = only(call_targets(owner.capture[], :middle))
+    cache = middle.context_cache
+    context = cache.default
+    binding = only(middle.execution_target.call_bindings)
+    trial = CacheTrialA(12.0, 22.0)
+    run_call!(middle; environment=trial, publish=false)
+    previous = cache.transient
+    @test previous isa PSE.RunContext
+    run_call!(middle; environment=CacheTrialA(13.0, 23.0), publish=false)
+    @test cache.transient === previous
+    @test model_status(simulation, :cache_leaf_a).seen == 23
+    @test isempty(retained(simulation, :cache_leaf, :cache_leaf_a))
+
+    # Equal shapes do not imply that the same targets were prepared.
+    other = PSE.CompiledModelCallBinding(binding.plan, binding.consumer_id,
+        copy(binding.callee_object_ids), copy(binding.callee_application_ids))
+    @test !PSE._call_context_clone_is_current(context, middle.compiled, middle.environment_bindings,
+        middle.application, middle.object_id, middle.bound_inputs, middle.output_targets,
+        (other,), middle.temporal_streams, middle.output_retention, middle.constants)
+
+    generation = PSE._compiled_call_membership_generation(binding)
+    try
+        PSE._mark_compiled_call_membership_changed!(binding, generation + 1)
+        @test_throws ArgumentError run_call!(middle; environment=trial)
+        @test !cache.in_use
+    finally
+        PSE._mark_compiled_call_membership_changed!(binding, generation)
+    end
+    run_call!(middle; environment=trial, publish=true)
+    @test getproperty.(retained(simulation, :cache_leaf, :cache_leaf_a), :value) == [22]
+
+    # Rebinding the parent in place does not prepare its existing child batches
+    # for the new environment, even if the revisions happen to agree.
+    original = middle.environment_bindings
+    replacement = PSE._retype_environment_binding_owner(
+        middle.compiled, original, original.environment_schema,
+    )
+    @test replacement !== original
+    @test replacement.environment_revision == original.environment_revision
+    args = (middle.compiled, replacement, middle.application, middle.object_id,
+        middle.bound_inputs, middle.output_targets, middle.execution_target.call_bindings,
+        middle.temporal_streams, middle.output_retention, middle.time, middle.constants,
+        false, context.environment)
+    PSE._prepare_model_execution_context!(context, args...)
+    @test context.environment_bindings === replacement
+    @test only(context.calls).preparation.environment_bindings === original
+    @test_throws ArgumentError PSE._prepare_cached_call_context!(cache, true, args...)
+end
+
 @testset "transient call contexts update values, types, time and publication" begin
     for S in (Float32, Float64), individual in (false, true)
         @testset "storage=$S individual-child=$individual" begin
@@ -439,8 +493,6 @@ end
 #   suppressed commit attempts are independently observed by backend.writes.
 # - Lifecycle covers addition, spatial movement, scoped reparenting and removal
 #   after warming real transient calls; removed-object history stays accessible.
-# - Only the last two mechanism tests inspect private cache/context fields;
-#   they pin active-lease isolation and Nothing-default bounded reuse. No byte
-#   budget or timing claim is made. Parent-owned allocation tests should also
-#   measure warmed reuse AFTER the exception (busy-cache cleanup).
+# - Mechanism tests inspect private fields for stale fixed preparations,
+#   active leases, and bounded reuse with a Nothing default.
 end # module TransientRunContextCacheChecks
