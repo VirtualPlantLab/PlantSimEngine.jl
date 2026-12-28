@@ -1,7 +1,7 @@
 """
     PlantSimEngine.CPU()
 
-Use a CPU `run_batch!` method where available and ordinary scalar execution elsewhere.
+Use a CPU `run_batch!` method, an eligible [`cpu_batch`](@ref) declaration or ordinary scalar execution, in that order.
 The default `run!(scene)` keeps scalar execution even when batch methods are loaded.
 """
 struct CPU end
@@ -119,6 +119,7 @@ _uses_batch_caches(storage) = false
 _uses_batch_caches(storage::RuntimeStorage) = !isnothing(storage.executor)
 
 function _mark_batch_changes!(state, changed)
+    state.cpu_plan = nothing
     if isnothing(changed)
         # No trustworthy target delta (e.g. full rebind).
         state.workspace = nothing
@@ -228,8 +229,14 @@ batch_available(::ModelBatch, ::Union{CPU,GPU}) = true
 
 # Keep the ordinary path statically free of batch discovery and staging.
 @inline _batch_executor(storage, batch) = nothing
-@inline _batch_executor(storage::RuntimeStorage, batch) =
-    _select_batch_executor(storage.executor, batch.targets)
+@inline function _batch_executor(storage::RuntimeStorage, batch)
+    executor = _select_batch_executor(storage.executor, batch.targets)
+    if isnothing(executor) && storage isa FixedRuntimeStorage &&
+       storage.executor isa CPU && !isempty(batch.targets)
+        return cpu_batch(typeof(first(batch.targets).model))
+    end
+    return executor
+end
 @inline _select_batch_executor(::Nothing, targets) = nothing
 
 function _select_batch_executor(executor::BatchExecutor, targets)

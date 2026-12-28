@@ -26,6 +26,67 @@ downstream application multiplies each leaf's assimilation by its area. It
 processes all five leaves in one CPU batch, including the shade leaf. Both
 runs give the same five uptake rates.
 
+## Reuse a scalar model on a fixed CPU batch
+
+Suppose a leaf model reads `light`, writes `rate` and uses only its own
+parameters. If the leaves are independent, the model package can keep the
+equation in its usual `run!` method and declare how the CPU may execute it.
+
+```@example leaf_columns
+using PlantSimEngine, Dates
+const PSE = PlantSimEngine
+
+PSE.@process "light_response" verbose=false
+struct LightGain{T} <: AbstractLight_ResponseModel
+    slope::T
+end
+PSE.inputs_(::LightGain) = (light=Required(Real),)
+PSE.outputs_(m::LightGain) = (rate=zero(m.slope),)
+
+function PSE.run!(model::LightGain, status, environment, constants, context)
+    status.rate = model.slope * status.light
+    return nothing
+end
+
+PSE.cpu_batch(::Type{<:LightGain}) =
+    PSE.CPUBatch(columns=(:light, :rate), context=false)
+
+scene = CompositeModel(
+    Object(:a; scale=:Leaf, status=Status(light=30.0)),
+    Object(:b; scale=:Leaf, status=Status(light=80.0));
+    applications=(ModelSpec(LightGain(0.5); name=:light, on=Many(scale=:Leaf)),),
+    environment=(duration=Hour(1),))
+sim = PSE.Compilation.prepare(scene; growth=false, executor=PSE.CPU(), outputs=:none)
+step!(sim)
+(final_state(sim, :a).rate, final_state(sim, :b).rate)
+```
+
+The two options are independent.
+
+- `CPUBatch(columns=(:light, :rate))` keeps each object's context. List every
+  field the equation reads or writes. The first eligible execution builds
+  a column of references for each field in target order. Later steps see
+  current values immediately. Each row still uses its own model parameters.
+  Use property access and leave the status argument untyped. The row
+  exposes just the listed fields.
+- `CPUBatch(context=false)` keeps the ordinary status and passes `nothing` as
+  the last argument. Use it only when the model does not need the context,
+  including its object ID, time and other processes.
+- Combine the two as above when both conditions hold. Do not retain rows
+  between calls or modify other objects, the environment or the topology.
+
+The declaration must be constant for a model type. The engine considers
+it for scheduled batches and manual `Many` calls on an explicit `CPU()`.
+A custom CPU `run_batch!` has priority. The default executor, `Auto()`
+and `GPU()` keep their usual behavior. Growing simulations, per-object
+environment sampling, temporal input materialization, nested calls from
+the kernel, distributed writes and staged evaluations use ordinary execution.
+The original method must therefore also accept a regular status and context.
+
+Measure the complete simulation after warmup. The cache uses memory
+proportional to the number of targets and selected fields. Small groups
+or expensive scalar equations may see little change.
+
 ## What does a batch contain?
 
 A `ModelBatch` is a vector of rows prepared by PlantSimEngine for one call
@@ -80,7 +141,7 @@ support JuliaC.
 | Executor | Order of preference within each batch |
 | --- | --- |
 | Omitted | Scalar `run!` |
-| `PlantSimEngine.CPU()` | CPU batch, scalar |
+| `PlantSimEngine.CPU()` | Custom CPU batch, eligible `cpu_batch` declaration, scalar |
 | `PlantSimEngine.GPU()` | GPU batch, CPU batch, scalar |
 | `PlantSimEngine.Auto(min_batch_size=256)` | Try GPU for 256 or more targets, then CPU batch and scalar. Smaller batches start at CPU. |
 

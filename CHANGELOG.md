@@ -11,6 +11,10 @@
   while verifying the binding, owners and membership of each child call.
   Simulations that support growth retain the full preparation checks.
 
+- Let independent models [reuse their scalar equations on fixed CPU batches](docs/src/guides/modelers/batch_execution.md#reuse-a-scalar-model-on-a-fixed-cpu-batch).
+  Model packages can declare `PlantSimEngine.cpu_batch` to access live status
+  columns or skip per-object context preparation. Both options are opt-in.
+
 ## v0.16.1
 
 - Use `PlantSimEngine.prepare_daily_weather(source, applications)` with

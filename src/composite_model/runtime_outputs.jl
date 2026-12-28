@@ -1193,6 +1193,7 @@ mutable struct ExecutionBatchContextState
     environment_bindings::Any
     workspace::Any
     local_trials::Any
+    cpu_plan::Any
 end
 
 struct CompiledExecutionBatch{A,T<:AbstractVector,MP,OP} <: AbstractExecutionBatch
@@ -1213,7 +1214,7 @@ CompiledExecutionBatch(
     targets,
     environment_provider,
     output_publication,
-    ExecutionBatchContextState(nothing, nothing, nothing, nothing),
+    ExecutionBatchContextState(nothing, nothing, nothing, nothing, nothing),
 )
 
 mutable struct CompiledApplicationExecutionGroup{A,B,M<:ExecutionCohortMembership}
@@ -1495,6 +1496,7 @@ mutable struct Simulation{S,CS,EB,EP,OR,TS,DT,R,C,P}
     performance::P
 end
 
+include("cpu_columns.jl")
 include("batch_execution.jl")
 include("gpu_backends.jl")
 include("execution_batch_schemas.jl")
@@ -3284,7 +3286,10 @@ end
     performance::Union{Nothing,RuntimePerformanceCounters},
 )
     executor = _batch_executor(temporal_streams, batch)
-    if !isnothing(executor)
+    if executor isa CPUBatch
+        _try_scheduled_cpu!(executor, batch, compiled, env_bindings, time, constants,
+            temporal_streams, output_retention, shared_environment, performance) && return nothing
+    elseif !isnothing(executor)
         return _execute_scheduled_batch!(executor, batch, compiled, env_bindings, time,
             constants, temporal_streams, output_retention, shared_environment, performance)
     end
@@ -7219,7 +7224,12 @@ end
     if targets.binding.multiplicity === :many
         executor = _batch_executor(targets.temporal_streams, batch)
         if !isnothing(executor) && !any(t -> t.call_context_cache.in_use, batch.targets)
-            return _execute_call_batch!(executor, targets, batch, publish, sampled_environment, environment, frame)
+            if executor isa CPUBatch
+                _try_call_cpu!(executor, targets, batch, publish, sampled_environment, environment, frame) &&
+                    return nothing
+            else
+                return _execute_call_batch!(executor, targets, batch, publish, sampled_environment, environment, frame)
+            end
         end
     end
     for target in batch.targets

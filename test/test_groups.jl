@@ -116,6 +116,7 @@ const TEST_GROUPS = (
     "Composite model hard calls" => (
         "test-model-batch-execution.jl",
         "test-model-batch-calls.jl",
+        "test-model-cpu-columns.jl",
         "test-model-local-removal.jl",
         "test-batch-retention-growth.jl",
         "test-kernel-model.jl",
