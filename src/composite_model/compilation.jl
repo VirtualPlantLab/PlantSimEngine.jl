@@ -8587,7 +8587,9 @@ end
     return isempty(a) || isempty(b) || any(in(b), a)
 end
 
-function _potential_input_source_application_ids(
+# The consumer type varies with the model and its ports. Source discovery
+# only needs the selected labels and the already indexed writer declarations.
+Base.@nospecializeinfer function _potential_input_source_application_ids(
     writer_applications,
     consumer_application,
     selector,
@@ -8598,23 +8600,23 @@ function _potential_input_source_application_ids(
     distributed_output_plans,
     local_output_names,
 )
+    @nospecialize consumer_application selector
     _selector_from_status(selector) && return ()
     source_selector = origin == :inferred_same_object ?
                       applies_to(consumer_application.spec) : selector
-    return Tuple(
-        application.id for application in get(writer_applications, source_var, ())
-        if (isnothing(process_filter) ||
-            application.process == process_filter) &&
-           (isnothing(application_filter) ||
-            application.id == application_filter) &&
-           _application_may_output_variable(
-               application,
-               source_var,
-               source_selector,
-               local_output_names[application.id],
-               distributed_output_plans,
-           )
-    )
+    matches = Symbol[]
+    for application in get(writer_applications, source_var, ())
+        isnothing(process_filter) || application.process == process_filter || continue
+        isnothing(application_filter) || application.id == application_filter || continue
+        _application_may_output_variable(
+            application,
+            source_var,
+            source_selector,
+            local_output_names[application.id],
+            distributed_output_plans,
+        ) && push!(matches, application.id)
+    end
+    return Tuple(matches)
 end
 
 function _input_plan_writer_applications(
