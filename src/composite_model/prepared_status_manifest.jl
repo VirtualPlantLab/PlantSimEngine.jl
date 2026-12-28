@@ -31,11 +31,22 @@ struct PreparedRawStatusFamily{I<:ObjectId}
     reference_types::Vector{DataType}
 end
 
-function _same_prepared_raw_family(left::PreparedRawStatusFamily,
+function Base.:(==)(left::PreparedRawStatusFamily,
     right::PreparedRawStatusFamily)
     return left.labels === right.labels && left.selected == right.selected &&
         left.destinations == right.destinations && left.sources == right.sources &&
         left.names == right.names && left.reference_types == right.reference_types
+end
+
+# Include the source and destination owners. With a Self input the owner ID
+# can be the only difference between two otherwise identical families.
+function Base.hash(family::PreparedRawStatusFamily, seed::UInt)
+    seed = hash(family.labels, seed)
+    seed = hash(family.selected, seed)
+    seed = hash(family.destinations, seed)
+    seed = hash(family.sources, seed)
+    seed = hash(family.names, seed)
+    return hash(family.reference_types, seed)
 end
 
 # Runtime status admission needs only applicability and the effective variant
@@ -301,12 +312,16 @@ function _prepared_status_raw_configured_references(model, object, names, refere
     return configured
 end
 
-function _record_prepared_raw_family!(observed, labels, selected, routes, sources, names, references)
+function _record_prepared_raw_family!(observed, seen, labels, selected, routes, sources, names, references)
     Family = eltype(observed)
     sample = Family(labels, selected, routes, sources, names, references)
-    any(previous -> _same_prepared_raw_family(previous, sample), observed) && return
-    # The next object reuses these buffers. Only a distinct family retains copies.
-    push!(observed, Family(labels, copy(selected), copy(routes), copy(sources), copy(names), copy(references)))
+    # A homogeneous population can compare against its sole family directly.
+    length(observed) == 1 && sample == only(observed) && return
+    sample in seen && return
+    # The next object reuses the sample buffers. Only index the owned copies.
+    family = Family(labels, copy(selected), copy(routes), copy(sources), copy(names), copy(references))
+    push!(seen, family)
+    push!(observed, family)
     return
 end
 
@@ -321,7 +336,9 @@ end
 
 function _observe_prepared_raw_families(model, applications, permissions, destinations)
     I = keytype(model.registry.objects)
+    # The manifest keeps first-observation order. Drop the index after this survey.
     observed = PreparedRawStatusFamily{I}[]
+    seen = Set{PreparedRawStatusFamily{I}}()
     selected = Tuple{Int,Int}[]
     routes = Tuple{Int,I,Int}[]
     sources = Tuple{Int,I,Int}[]
@@ -333,10 +350,10 @@ function _observe_prepared_raw_families(model, applications, permissions, destin
         _collect_supplied_references!(names, references, status)
         labels = _prepared_status_raw_signature!(selected, routes, sources,
             model, object, applications, permissions, destinations)
-        _record_prepared_raw_family!(observed, labels, selected, routes, sources, names, references)
+        _record_prepared_raw_family!(observed, seen, labels, selected, routes, sources, names, references)
         configured = _prepared_status_raw_configured_references(model, object, names, references)
         if configured !== references
-            _record_prepared_raw_family!(observed, labels, selected, routes, sources, names, configured)
+            _record_prepared_raw_family!(observed, seen, labels, selected, routes, sources, names, configured)
         end
     end
     return observed

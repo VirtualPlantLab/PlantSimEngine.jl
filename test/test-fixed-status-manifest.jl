@@ -19,6 +19,44 @@ PSE.inputs_(::Reader) = (x=Default(0f0),)
 PSE.outputs_(::Reader) = (;)
 PSE.run!(::Reader, status, environment, constants, context) = nothing
 
+# Count equality checks on source owners, independent of dictionary lookups.
+# Neighbouring IDs deliberately hash alike to exercise exact collision checks.
+struct LeafKey
+    index::Int
+end
+const owner_comparisons = Ref(0)
+function Base.:(==)(a::ObjectId{LeafKey}, b::ObjectId{LeafKey})
+    owner_comparisons[] += 1
+    return a.value.index == b.value.index
+end
+Base.isequal(a::ObjectId{LeafKey}, b::ObjectId{LeafKey}) = a.value.index == b.value.index
+Base.hash(id::ObjectId{LeafKey}, seed::UInt) = hash((id.value.index - 1) ÷ 2, seed)
+Base.isless(a::LeafKey, b::LeafKey) = a.index < b.index
+
+@testset "Self sources retain distinct owners without pairwise family scans" begin
+    n = 256
+    leaves = [Object(LeafKey(i); scale=:Leaf, status=Status(seed=Float32(i))) for i in 1:n]
+    owner_comparisons[] = 0
+    model = CompositeModel(leaves...; applications=(
+        ModelSpec(Reader(); name=:reader, on=Many(scale=:Leaf),
+            inputs=(x=One(Self(); var=:seed, from_status=true),)),))
+    comparisons = owner_comparisons[]
+    raw = PSE._prepared_status_manifest(model).raw_families
+    @test comparisons <= 16n
+    @test length(raw) == n
+    @test Set(only(f.sources)[2] for f in raw) == Set(leaf.id for leaf in leaves)
+end
+
+@testset "repeated supplied status families are retained once" begin
+    leaves = [Object(i; scale=:Leaf, status=Status(seed=iseven(i) ? Float32(i) : Float64(i)))
+              for i in 1:12]
+    model = CompositeModel(leaves...; applications=(
+        ModelSpec(Reader(); name=:reader, on=Many(scale=:Leaf)),))
+    raw = PSE._prepared_status_manifest(model).raw_families
+    @test length(raw) == 2
+    @test Set(only(f.reference_types) for f in raw) == Set([Base.RefValue{Float32}, Base.RefValue{Float64}])
+end
+
 @testset "independent preparations keep the same slots for supplied fields" begin
     function prepare_leaves(reverse_order)
         value = Ref(3f0)
