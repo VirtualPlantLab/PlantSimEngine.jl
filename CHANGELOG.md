@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Speed up model construction when many objects read their own supplied status.
+  A temporary index groups identical status declarations and preserves distinct
+  source and destination objects, including when their hashes collide.
+
 - Reduce repeated validation in nested `run_call!` on fixed topologies.
   Check shared streams, output retention and constants on the parent context
   while verifying the binding, owners and membership of each child call.
