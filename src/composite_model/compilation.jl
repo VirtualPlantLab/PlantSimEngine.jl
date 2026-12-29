@@ -6979,13 +6979,28 @@ function _status_recipe_add_default!(
     return _status_recipe_set_reference!(recipe, variable, Ref(initial))
 end
 
-# Keep the directory as one function argument. Indexing a wide NamedTuple
-# loaded from a mutable status can otherwise box the entire tuple at each slot.
-Base.@noinline function _copy_status_reference_cells!(cells, directory::NamedTuple)
-    for slot in eachindex(cells)
-        cells[slot] = getfield(directory, slot)
+# Slots with no admitted reference family have type Nothing. These interrupt
+# the array of references, so dynamic indexing can box the entire directory
+# once per field. Resolve offsets at compile time only for those layouts.
+@generated function _copy_status_reference_cells!(cells::Vector, directory::NamedTuple)
+    if Nothing in fieldtypes(directory)
+        assignments = [:(cells[$i] = getfield(directory, $i)) for i in 1:fieldcount(directory)]
+        return quote
+            Base.@noinline
+            length(cells) == nfields(directory) || throw(DimensionMismatch("Status directory length mismatch"))
+            @inbounds begin
+                $(assignments...)
+            end
+            return cells
+        end
     end
-    return cells
+    return quote
+        Base.@noinline
+        for slot in eachindex(cells)
+            cells[slot] = getfield(directory, slot)
+        end
+        return cells
+    end
 end
 
 # Stage one reference directory. Committing it once keeps every existing status

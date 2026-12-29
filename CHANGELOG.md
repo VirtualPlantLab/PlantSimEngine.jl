@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reduce preparation time and temporary allocations when a shared status schema
+  contains fields unavailable to some objects. Copies preserve shared references.
+
 - Speed up model construction when many objects read their own supplied status.
   A temporary index groups identical status declarations and preserves distinct
   source and destination objects, including when their hashes collide.

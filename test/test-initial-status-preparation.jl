@@ -493,3 +493,34 @@ end
         end
     end
 end
+
+module SparseReferenceDirectoryChecks
+using PlantSimEngine, Test
+
+function copy_bytes(cells, directory)
+    PlantSimEngine._copy_status_reference_cells!(cells, directory)
+    return @allocated PlantSimEngine._copy_status_reference_cells!(cells, directory)
+end
+
+@testset "Reference directory with unavailable and unoccupied slots" begin
+    # Nothing means no reference family. An admitted optional reference may
+    # also be empty, and a live Ref(nothing) is a third, distinct case.
+    shared = Ref(1.0)
+    present = Ref(nothing)
+    types = ntuple(i -> i % 4 == 0 ? Nothing :
+        i % 4 == 1 ? Union{Nothing,typeof(present)} : Union{Nothing,typeof(shared)}, 128)
+    names = ntuple(i -> Symbol(:v, i), length(types))
+    slots = NamedTuple{names,Tuple{types...}}(ntuple(i ->
+        i % 4 == 1 ? present : i % 4 == 2 ? shared : nothing, length(types)))
+    cells = Vector{Union{Nothing,Ref}}(undef, length(types))
+    bytes = copy_bytes(cells, slots)
+    @test all(i -> cells[i] === getfield(slots, i), eachindex(cells))
+    @test cells[1] === present && cells[3] === nothing && cells[4] === nothing
+    cells[2][] = 3.0
+    @test cells[6][] === shared[] === 3.0
+    # Allow linear scratch storage. Copying the directory once per slot
+    # would allocate about 100 kB on a 64-bit platform.
+    @test bytes < 16 * sizeof(slots)
+    @test_throws DimensionMismatch PlantSimEngine._copy_status_reference_cells!(similar(cells, 1), slots)
+end
+end
