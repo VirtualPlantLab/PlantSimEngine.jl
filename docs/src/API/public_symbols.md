@@ -46,6 +46,9 @@ Use the qualified names `PlantSimEngine.CPU`, `PlantSimEngine.GPU` and
 `PlantSimEngine.available_devices()` reports the CPU and loaded, functional GPU backends.
 Use `PlantSimEngine.gpu_device_key` to identify a backend's current device
 and `PlantSimEngine.gpu_vector` to allocate its buffers.
+For independent models on a fixed CPU batch, declare `PlantSimEngine.cpu_batch`
+with `PlantSimEngine.CPUBatch` to reuse live status columns, omit the per-object
+context, or both.
 Model packages can extend `PlantSimEngine.run_batch!` and
 `PlantSimEngine.batch_available` on a `PlantSimEngine.ModelBatch`.
 Return `PlantSimEngine.BatchUnavailable()` to decline during read-only preparation.
