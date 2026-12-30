@@ -1,0 +1,49 @@
+Wild cherry light experiment
+
+AMAPSim.jl, revision 1d0d9cc60ba85c787a330915eb8a8fa1a1e6e111
+https://github.com/VEZY/AMAPSim.jl/tree/1d0d9cc60ba85c787a330915eb8a8fa1a1e6e111/docs
+The two sets of organ coordinates are simulation outputs of the historical
+merisier profile, seed 1, stages 4 and 6. The growth engine is not included.
+Stem template from PlantGeom via src/assets/branching/organs.json (MIT).
+Leaf template feumeri2 from the AMAPSim symbol library, AMAP (CIRAD), via
+PlantGeom. Converted LineTree axes and winding, coordinates rounded to 0.0001.
+Leaf mesh licensed under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+
+Weather estimates from Open-Meteo via PlantMeteo, Montpellier (43.610, 3.878),
+15 May 2025 UTC. Hourly means from the historical archive were interpolated to
+hourly midpoints using solar elevation. The LAI observation is illustrative.
+https://open-meteo.com/en/docs/historical-weather-api
+https://creativecommons.org/licenses/by/4.0/
+
+ArchimedLight.jl browser kernel and adapter (MIT)
+https://github.com/VEZY/ArchimedLight.jl/tree/5c05b18fbc4433d23ca388a742e50eb7840050c1/docs/live_wheat
+Native Julia references and weather inputs
+https://github.com/VEZY/ArchimedLight.jl/tree/e013a0b2feddbedb48c5149a53542839af72aad7/docs/live_wheat
+
+PlantSimEngine.jl LAI and Beer kernels (MIT)
+https://github.com/VirtualPlantLab/PlantSimEngine.jl/tree/1d28a375a901cd18033401d4ff19491a5fa63dfa/docs/src
+
+MIT License
+
+AMAPSim.jl         Copyright (c) 2026 Rémi Vezy
+PlantGeom.jl       Copyright (c) 2021 remi.vezy <VEZY@users.noreply.github.com> and contributors
+ArchimedLight.jl   Copyright (c) 2025 Rémi Vezy <VEZY@users.noreply.github.com> and contributors
+PlantSimEngine.jl  Copyright (c) 2022 Rémi Vezy <VEZY@users.noreply.github.com> and contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
