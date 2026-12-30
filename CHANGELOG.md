@@ -1,22 +1,28 @@
 # Changelog
 
-## Unreleased
+## v0.16.2
 
-- Reduce preparation time and temporary allocations when a shared status schema
-  contains fields unavailable to some objects. Copies preserve shared references.
+### Faster preparation and execution
 
-- Speed up model construction when many objects read their own supplied status.
-  A temporary index groups identical status declarations and preserves distinct
-  source and destination objects, including when their hashes collide.
+- Reduce first-call compilation when resolving model inputs. The search for
+  applications that can supply an input reuses compiled code across more
+  model types and preserves the original application order.
+- Speed up model construction when many objects read their own initial status.
+  A temporary index groups identical declarations while keeping distinct
+  objects separate, even when their hashes collide.
+- Prepare sparse status schemas with fewer temporary allocations. Copies
+  preserve shared references when some fields are unavailable to some objects.
+- Avoid repeating checks on shared streams, output retention and constants in
+  nested `run_call!` on fixed topologies. Each child call still checks its
+  binding, owners and membership. Simulations with growth retain all checks.
 
-- Reduce repeated validation in nested `run_call!` on fixed topologies.
-  Check shared streams, output retention and constants on the parent context
-  while verifying the binding, owners and membership of each child call.
-  Simulations that support growth retain the full preparation checks.
+### Optional CPU batches
 
-- Let independent models [reuse their scalar equations on fixed CPU batches](docs/src/guides/modelers/batch_execution.md#reuse-a-scalar-model-on-a-fixed-cpu-batch).
-  Model packages can declare `PlantSimEngine.cpu_batch` to access live status
-  columns or skip per-object context preparation. Both options are opt-in.
+Independent models can [reuse their scalar equations on a fixed CPU batch](docs/src/guides/modelers/batch_execution.md#reuse-a-scalar-model-on-a-fixed-cpu-batch).
+With `executor=PlantSimEngine.CPU()`, model authors can declare
+`PlantSimEngine.cpu_batch` to access live status columns, skip unused
+per-object contexts or combine both options. Existing models keep their
+current execution path unless they opt in.
 
 ## v0.16.1
 
