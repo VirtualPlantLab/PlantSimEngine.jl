@@ -24,6 +24,7 @@ include(joinpath(root, "test", "test_groups.jl"))
         "test-execution-cohort-refresh.jl",
         "test-model-authored-call-plans.jl",
         "test-model-batch-calls.jl",
+        "test-model-cpu-columns.jl",
         "test-model-local-leaf-birth.jl",
         "test-model-lifecycle-empty-targets.jl",
         "test-two-plant-allocation.jl",

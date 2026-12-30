@@ -54,7 +54,7 @@ end
 
 # Cache only references into this simulation's compiled targets. An ineligible
 # cohort is remembered too. Never share the workspace owned by a custom kernel.
-function _build_cpu_plan(policy::CPUBatch{Names,Context}, batch, manual) where {Names,Context}
+function _build_cpu_plan(policy::CPUBatch{Names,Context}, batch, ::Val{manual}) where {Names,Context,manual}
     targets = batch.targets
     app = batch.application
     if !isconcretetype(eltype(targets)) || !isempty(app.call_plans) ||
@@ -63,9 +63,10 @@ function _build_cpu_plan(policy::CPUBatch{Names,Context}, batch, manual) where {
        !all(t -> isempty(t.input_bindings) && t.context isa RunContext, targets)
         return nothing
     end
+    all(name -> all(t -> hasproperty(t.status_view.status, name), targets), Names) ||
+        return nothing
     columns = NamedTuple{Names}(map(Names) do name
-        map(t -> hasproperty(t.status_view.status, name) ?
-            refvalue(t.status_view.status, name) : nothing, targets)
+        map(t -> refvalue(t.status_view.status, name), targets)
     end)
     all(col -> isconcretetype(eltype(col)) && eltype(col) <: Base.RefValue, columns) ||
         return nothing
@@ -75,18 +76,26 @@ function _build_cpu_plan(policy::CPUBatch{Names,Context}, batch, manual) where {
     return (; policy, columns, models, stamps, publish)
 end
 
-function _cpu_plan!(policy, batch, manual)
-    state = batch.context_state
-    cache = state.cpu_plan
-    if isnothing(cache) || cache.targets !== batch.targets || cache.policy !== policy || cache.manual != manual
-        plan = _build_cpu_plan(policy, batch, manual)
-        cache = (; targets=batch.targets, policy, manual, plan)
-        state.cpu_plan = cache
-    end
-    return cache.plan
+# Make the cached type visible to inference before inspecting its fields.
+# Scheduled and manual execution differ in whether they keep execution stamps.
+struct _CPUPlanCache{Targets,Policy,Plan}
+    targets::Targets
+    plan::Plan
 end
 
-# Cross the type-erased cache once, outside the per-object loop.
+function _cpu_plan!(policy::P, batch::B, manual::M) where {P,B,M}
+    state = batch.context_state
+    cache = state.cpu_plan
+    Plan = Base.promote_op(_build_cpu_plan, P, B, M)
+    Cache = _CPUPlanCache{typeof(batch.targets),Tuple{P,M},Plan}
+    if cache isa Cache && cache.targets === batch.targets
+        return cache.plan
+    end
+    plan = _build_cpu_plan(policy, batch, manual)
+    state.cpu_plan = Cache(batch.targets, plan)
+    return plan
+end
+
 @noinline function _cpu_loop!(plan, targets, environment, constants)
     if isnothing(plan.models)
         for t in targets
@@ -106,7 +115,7 @@ end
 function _try_scheduled_cpu!(policy::CPUBatch{N,Context}, batch, compiled, bindings, time,
     constants, streams, retention, shared, performance) where {N,Context}
     shared isa UnspecifiedModelEnvironment && return false
-    plan = _cpu_plan!(policy, batch, false)
+    plan = _cpu_plan!(policy, batch, Val(false))
     isnothing(plan) && return false
     if Context
         for t in batch.targets
@@ -135,7 +144,7 @@ function _try_call_cpu!(policy::CPUBatch{N,Context}, targets, batch, publish, sa
     end
     Context && !(head.context isa RunContext &&
         typeof(head.context.environment) === typeof(environment)) && return false
-    plan = _cpu_plan!(policy, batch, true)
+    plan = _cpu_plan!(policy, batch, Val(true))
     isnothing(plan) && return false
     if Context
         try

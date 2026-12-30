@@ -63,6 +63,22 @@ end
     end
 end
 
+@testset "CPU cache keeps a concrete plan for compiled loops" begin
+    sim = PSE.Compilation.prepare(scheduled(:both); outputs=:none, growth=false, executor=PSE.CPU())
+    batch = first(sim.execution_plan.batches)
+    policy = PSE.cpu_batch(Gain{:both})
+    for manual in (Val(false), Val(true))
+        plan = @inferred Nothing PSE._cpu_plan!(policy, batch, manual)
+        @test plan !== nothing
+        @test (plan.stamps !== nothing) == (manual isa Val{true})
+        @test PSE._cpu_plan!(policy, batch, manual) === plan
+        @test eltype(plan.columns.y) === Base.RefValue{Float32}
+    end
+    missing_column = PSE.CPUBatch(columns=(:absent,))
+    @test isnothing(PSE._cpu_plan!(missing_column, batch, Val(false)))
+    @test isnothing(PSE._cpu_plan!(missing_column, batch, Val(false)))
+end
+
 @testset "CPU declarations require at least one optimization and unique symbol names" begin
     @test_throws ArgumentError PSE.CPUBatch()
     @test_throws ArgumentError PSE.CPUBatch(columns=(:x, :x))
